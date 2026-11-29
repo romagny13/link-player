@@ -4159,44 +4159,65 @@
 	// src/ui/panel/PanelRenderer.js
 	var PANEL_CSS = `
 :where(.lp-panel){
-  --_bg:var(--lp-bg,#141414);--_line:var(--lp-border,#2a2a2a);--_hover:var(--lp-hover,#1e1e1e);
-  --_text:var(--lp-text,#9a9a9a);--_text-on:var(--lp-text-active,#f0f0f0);--_muted:var(--lp-muted,#777);
-  --_accent:var(--lp-accent,#f7931e);
+  --_bg:var(--lp-bg,#0f0f0f);--_line:var(--lp-border,rgba(255,255,255,.1));--_hover:var(--lp-hover,rgba(255,255,255,.1));
+  --_text:var(--lp-text,#f1f1f1);--_text-on:var(--lp-text-active,#fff);--_muted:var(--lp-muted,#aaa);
+  --_accent:var(--lp-accent,#3ea6ff);
+  --_head:var(--lp-head-bg,#212121);--_current:var(--lp-current-bg,rgba(255,255,255,.18));--_thumb:var(--lp-thumb-bg,#272727);
   inset:0 0 0 auto;z-index:var(--lp-z,999);width:var(--lp-w,176px);max-width:70%;
-  background:var(--_bg);border-left:1px solid var(--_line);color:var(--_text);
-  font:12px var(--lp-font,system-ui,sans-serif);transition:transform .2s}
-:where([data-lp-theme=light] .lp-panel){--_bg:var(--lp-bg,#fff);--_line:var(--lp-border,#e2e2e2);--_hover:var(--lp-hover,#f3f3f3);--_text:var(--lp-text,#555);--_text-on:var(--lp-text-active,#111);--_muted:var(--lp-muted,#999)}
+  background:var(--_bg);border-left:1px solid var(--_line);box-shadow:-8px 0 24px rgba(0,0,0,.35);color:var(--_text);
+  font:12px var(--lp-font,Roboto,Arial,sans-serif);transition:transform .2s}
+:where([data-lp-theme=light] .lp-panel){
+  --_bg:var(--lp-bg,#fff);--_line:var(--lp-border,rgba(0,0,0,.1));--_hover:var(--lp-hover,rgba(0,0,0,.05));
+  --_text:var(--lp-text,#0f0f0f);--_text-on:var(--lp-text-active,#0f0f0f);--_muted:var(--lp-muted,#606060);
+  --_accent:var(--lp-accent,#065fd4);
+  --_head:var(--lp-head-bg,#f2f2f2);--_current:var(--lp-current-bg,rgba(0,0,0,.1));--_thumb:var(--lp-thumb-bg,#e5e5e5)}
 :where(.lp-panel[data-open=false]){transform:translateX(100%);visibility:hidden}
-:where(.lp-scroll){position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+:where(.lp-scroll){position:absolute;inset:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:rgba(128,128,128,.5) transparent}
 
 :where(.lp-handle){position:absolute;top:0;bottom:0;left:-5px;z-index:2;width:10px;cursor:col-resize;touch-action:none}
 :where(.lp-handle)::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:var(--_accent);opacity:0;transition:opacity .15s}
 :where(.lp-handle:hover,.lp-handle:focus-visible,[data-lp-resizing] .lp-handle)::after{opacity:.8}
 
-:where(.lp-head){position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 8px 7px 12px;background:var(--_bg);color:var(--_muted);font-size:10px;letter-spacing:.12em;text-transform:uppercase}
-:where(.lp-close){width:26px;height:26px;padding:0;cursor:pointer;border-radius:5px;border:1px solid color-mix(in srgb,var(--_accent) 35%,transparent);background:color-mix(in srgb,var(--_accent) 8%,transparent);color:var(--_accent);font:inherit}
+/* Header */
+:where(.lp-head){position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 8px 12px 16px;background:var(--_head);border-bottom:1px solid var(--_line);color:var(--_text-on);font-size:16px}
+:where(.lp-head-title){font-weight:700;line-height:1.3}
+:where(.lp-close){position:relative;width:36px;height:36px;padding:0;cursor:pointer;border:0;border-radius:50%;background:transparent;color:var(--_text-on);font-size:0}
+:where(.lp-close)::before,:where(.lp-close)::after{content:"";position:absolute;left:50%;top:50%;width:16px;height:2px;border-radius:1px;background:currentColor}
+:where(.lp-close)::before{transform:translate(-50%,-50%) rotate(45deg)}
+:where(.lp-close)::after{transform:translate(-50%,-50%) rotate(-45deg)}
 
-:where(.lp-item){position:relative;display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--_line);cursor:pointer;user-select:none}
-:where(.lp-item:hover,.lp-item[data-current]){background:var(--_hover)}
-:where(.lp-item[data-current])::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--_accent)}
-:where(.lp-num){min-width:18px;font-size:11px;color:var(--_muted)}
-:where(.lp-item[data-current] .lp-num){color:var(--_accent)}
+/* Items: room on the left for the number / the "now playing" triangle */
+:where(.lp-item){position:relative;display:flex;align-items:center;gap:10px;padding:4px 12px 4px 28px;cursor:pointer;user-select:none}
+:where(.lp-item:hover){background:var(--_hover)}
+:where(.lp-item[data-current]){background:var(--_current)}
 :where(.lp-info){flex:1;min-width:0}
-:where(.lp-title){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;line-height:1.3;color:var(--_text)}
-:where(.lp-item[data-current] .lp-title){color:var(--_text-on);font-weight:500}
-:where(.lp-chan,.lp-dur){margin-top:2px;font-size:10px;color:var(--_muted)}
+:where(.lp-title){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px;font-weight:500;line-height:1.35;color:var(--_text-on)}
+:where(.lp-chan,.lp-dur){margin-top:2px;font-size:12px;color:var(--_muted)}
 
 /* Channel link */
 :where(a.lp-chan){text-decoration:none;display:inline-block}
 
-:where(.lp-thumb){position:relative;width:80px;height:45px;flex-shrink:0;border-radius:3px;overflow:hidden;background:#1a1a1a}
-:where(.lp-thumb img){display:block;width:100%;height:100%;object-fit:cover}
-:where(.lp-tn){position:absolute;right:3px;bottom:2px;padding:1px 4px;border-radius:2px;background:rgba(0,0,0,.7);color:#fff;font-size:9px}
+/* Number: left of the thumbnail (or of the text when there is no thumbnail) */
+:where(.lp-num){min-width:16px;margin:0 -4px 0 -22px;font-size:12px;text-align:center;color:var(--_muted)}
+:where(.lp-thumb){position:relative;width:96px;height:54px;flex-shrink:0;border-radius:8px;background:var(--_thumb)}
+:where(.lp-thumb img){display:block;width:100%;height:100%;border-radius:8px;object-fit:cover}
+:where(.lp-tn){position:absolute;left:-22px;top:50%;width:16px;transform:translateY(-50%);font-size:12px;text-align:center;color:var(--_muted)}
 
-:where(.lp-group-head){display:block;width:100%;padding:8px 12px;border:0;border-bottom:1px solid var(--_line);background:var(--_hover);color:var(--_text);font:inherit;font-size:11px;letter-spacing:.08em;text-transform:uppercase;text-align:left;cursor:pointer;user-select:none}
+/* The playing item shows a triangle instead of its number */
+:where(.lp-item[data-current] .lp-num,.lp-item[data-current] .lp-tn){font-size:0;color:var(--_text-on)}
+:where(.lp-item[data-current] .lp-num,.lp-item[data-current] .lp-tn)::before{content:"";display:block;margin:0 auto;border-style:solid;border-width:5px 0 5px 8px;border-color:transparent transparent transparent currentColor}
+
+/* Duration badge (<span class="lp-time"> inside .lp-thumb) */
+:where(.lp-time){position:absolute;right:4px;bottom:4px;padding:1px 4px;border-radius:4px;background:rgba(0,0,0,.8);color:#fff;font:500 12px/1.3 var(--lp-font,Roboto,Arial,sans-serif)}
+
+/* Seasons */
+:where(.lp-group-head){display:flex;align-items:center;justify-content:space-between;width:100%;padding:12px 16px;border:0;border-bottom:1px solid var(--_line);background:transparent;color:var(--_text-on);font:inherit;font-size:14px;font-weight:700;text-align:left;cursor:pointer;user-select:none}
+:where(.lp-group-head:hover){background:var(--_hover)}
+:where(.lp-group-head)::after{content:"";width:7px;height:7px;margin-left:12px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);transition:transform .15s}
+:where(.lp-group-head[aria-expanded=false])::after{transform:translateY(1px) rotate(-45deg)}
 :where(.lp-group[data-collapsed] .lp-group-items){display:none}
 
-:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s}
+:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s}
 :where(.lp-toggle[data-pos=top-right]){top:8px;right:60px}
 :where(.lp-toggle[data-pos=bottom-left]){left:140px;bottom:20px}
 :where(.lp-host:hover .lp-toggle,.lp-toggle:focus-visible){opacity:1}
@@ -4217,15 +4238,16 @@
    The rules above use :where() (specificity 0): the page can restyle everything, and layout / position
    stay easy to override. The few elements that a page reset usually hits (button, a, :focus-visible)
    are restored below at a higher specificity, hover and active states included. */
-.lp-host .lp-panel button.lp-close{padding:0;border:1px solid color-mix(in srgb,var(--_accent) 35%,transparent);border-radius:5px;background:color-mix(in srgb,var(--_accent) 8%,transparent);color:var(--_accent);font:inherit;line-height:1;box-shadow:none;transform:none;transition:background-color .15s}
-.lp-host .lp-panel button.lp-close:hover{background:color-mix(in srgb,var(--_accent) 16%,transparent)}
-.lp-host .lp-panel button.lp-group-head{padding:8px 12px;border:0;border-bottom:1px solid var(--_line);border-radius:0;background:var(--_hover);color:var(--_text);font:inherit;font-size:11px;line-height:normal;box-shadow:none;transform:none;transition:none}
-.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s}
+.lp-host .lp-panel button.lp-close{padding:0;border:0;border-radius:50%;background:transparent;color:var(--_text-on);font:inherit;font-size:0;line-height:1;box-shadow:none;transform:none;transition:background-color .15s}
+.lp-host .lp-panel button.lp-close:hover{background:var(--_hover)}
+.lp-host .lp-panel button.lp-group-head{padding:12px 16px;border:0;border-bottom:1px solid var(--_line);border-radius:0;background:transparent;color:var(--_text-on);font:inherit;font-size:14px;font-weight:700;line-height:normal;box-shadow:none;transform:none;transition:none}
+.lp-host .lp-panel button.lp-group-head:hover{background:var(--_hover)}
+.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s}
 .lp-host .lp-panel a.lp-chan{color:var(--_muted);text-decoration:none}
 .lp-host .lp-panel a.lp-chan:hover{color:var(--_text-on);text-decoration:underline}
 .lp-host .lp-panel :is(.lp-item,.lp-group-head,.lp-close):focus-visible{outline:2px solid var(--_accent);outline-offset:-2px}
 .lp-host .lp-panel .lp-handle:focus-visible{outline:none}
-.lp-host.lp-host .lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#f7931e);outline-offset:2px}
+.lp-host.lp-host .lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
 `;
 	function ensureRelative(el) {
 		if (getComputedStyle(el).position === "static") el.style.position = "relative";
