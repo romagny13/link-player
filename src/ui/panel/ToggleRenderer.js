@@ -16,4 +16,10 @@ export class ToggleRenderer {
         else Object.assign(button.style, position);
         return button;
     }
+
+    update(button, open) {
+        const label = open ? "Hide playlist" : "Show playlist";
+        button.title = label;
+        button.setAttribute("aria-label", label);
+    }
 }

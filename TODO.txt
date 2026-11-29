@@ -1,6 +1,10 @@
 
 supprimer la facade ?
 
+changer le functionnement du toggle panel button, on peut afficher / masquer le panel avec le button, le button apparait quand la souris est au dessus du player. (note : on conserve le button croix du panel tout de meme pour fermer celui-ci)
+voir taille min du panel avec les nouveaux styles inspires de youtube. voir egalement si les widths sont saved dans le storage, car je me demande si on a pas a chaque fois la taille min en rechargeant une page.
+
+
 ---------region host---------
 sert à decouvrir les regions elements dom
 // pourquoi ? car on doit pouvoir personnaliser la facon de decouvrir ces elements

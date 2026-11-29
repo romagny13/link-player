@@ -75,9 +75,11 @@ export const PANEL_CSS = `
 :where(.lp-group-head[aria-expanded=false])::after{transform:translateY(1px) rotate(-45deg)}
 :where(.lp-group[data-collapsed] .lp-group-items){display:none}
 
-:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s}
+:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
 :where(.lp-toggle[data-pos=top-right]){top:8px;right:60px}
 :where(.lp-toggle[data-pos=bottom-left]){left:140px;bottom:20px}
+/* open panel: the right-anchored toggle moves to the left of the panel */
+:where(.lp-toggle[data-pos=top-right][data-open=true]){right:calc(var(--lp-w,176px) + 8px)}
 :where(.lp-host:hover .lp-toggle,.lp-toggle:focus-visible){opacity:1}
 @media(hover:none){:where(.lp-toggle){opacity:1}}
 
@@ -89,6 +91,7 @@ export const PANEL_CSS = `
     position-visibility:anchors-visible}
   :where(.lp-host[data-lp-anchored] .lp-toggle){position-anchor:var(--lp-anchor);position-visibility:anchors-visible}
   :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=top-right]){top:calc(anchor(top,0px) + 8px);right:calc(anchor(right,0px) + 60px)}
+  :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=top-right][data-open=true]){right:calc(anchor(right,0px) + var(--lp-w,176px) + 8px)}
   :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=bottom-left]){left:calc(anchor(left,0px) + 140px);bottom:calc(anchor(bottom,0px) + 20px)}
 }
 
@@ -100,7 +103,7 @@ export const PANEL_CSS = `
 .lp-host .lp-panel button.lp-close:hover{background:var(--_hover)}
 .lp-host .lp-panel button.lp-group-head{padding:12px 16px;border:0;border-bottom:1px solid var(--_line);border-radius:0;background:transparent;color:var(--_text-on);font:inherit;font-size:14px;font-weight:700;line-height:normal;box-shadow:none;transform:none;transition:none}
 .lp-host .lp-panel button.lp-group-head:hover{background:var(--_hover)}
-.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s}
+.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
 .lp-host .lp-panel a.lp-chan{color:var(--_muted);text-decoration:none}
 .lp-host .lp-panel a.lp-chan:hover{color:var(--_text-on);text-decoration:underline}
 .lp-host .lp-panel :is(.lp-item,.lp-group-head,.lp-close):focus-visible{outline:2px solid var(--_accent);outline-offset:-2px}
@@ -137,6 +140,7 @@ export class PanelRenderer {
     #toggleRenderer = null;
     #groupRenderer = null;
     #revealRaf = 0;
+    #minWidth = 176;
 
     #options = {
         handleWidth: 10,
@@ -168,14 +172,14 @@ export class PanelRenderer {
     }
 
     render({
-        host = null,
-        iframe = null,
-        info,
-        current = null,
-        onSelectItem = null,
-        widths = null,
-        togglePosition = this.#options.togglePosition
-    }) {
+               host = null,
+               iframe = null,
+               info,
+               current = null,
+               onSelectItem = null,
+               widths = null,
+               togglePosition = this.#options.togglePosition
+           }) {
         host = host ?? iframe?.parentElement; // no container to create
         if (!host) {
             throw new Error("[PanelRenderer] host or an attached iframe is required");
@@ -190,7 +194,9 @@ export class PanelRenderer {
         this.#info = info;
         this.#onSelectItem = onSelectItem;
         this.#current = current ?? info.index ?? null;
-        this.#defaultWidth = items.some((item) => item.thumbnail) ? 280 : 176;
+        const hasThumb = items.some((item) => item.thumbnail);
+        this.#minWidth = hasThumb ? 250 : 176;
+        this.#defaultWidth = hasThumb ? 280 : 200;
 
         this.#setupHost(host);
         this.#setupAnchor(iframe);
@@ -296,13 +302,10 @@ export class PanelRenderer {
     }
 
     #setWidth(px) {
-        // snapshot (initial / drag); the live clamp is done by max-width in the CSS
         const box = this.#iframe?.offsetWidth || this.#host?.clientWidth || 0;
-        const min = 240;
-        const max = Math.max(min, box * 0.7);
-
+        const min = this.#minWidth;
+        const max = box ? Math.max(min, box * .7) : Infinity; // not measurable yet: the CSS max-width does the capping
         const width = Math.max(min, Math.min(max, Math.round(px)));
-
         this.#host?.style.setProperty("--lp-w", `${width}px`);
         this.#width = width;
         return width;
@@ -335,7 +338,7 @@ export class PanelRenderer {
 
         handle.onpointerdown = (e) => {
             if (e.button !== 0) return;
-            drag = { startX: e.clientX, startWidth: this.#width };
+            drag = {startX: e.clientX, startWidth: this.#width};
             handle.setPointerCapture?.(e.pointerId);
             this.#host.dataset.lpResizing = "";
             this.#host.style.userSelect = "none";
@@ -444,7 +447,7 @@ export class PanelRenderer {
 
         if (this.#options.header) {
             scroll.appendChild(
-                this.#headerRenderer.render({ count: items.length, canClose: true })
+                this.#headerRenderer.render({count: items.length, canClose: true})
             );
         }
 
@@ -468,7 +471,7 @@ export class PanelRenderer {
             );
         }
 
-        for (const { label, start, end } of groups) {
+        for (const {label, start, end} of groups) {
             const collapsed = this.#collapsed.has(label);
 
             const group = document.createElement("div");
@@ -482,7 +485,7 @@ export class PanelRenderer {
                 body.appendChild(this.#renderItem(items, index));
 
             group.append(
-                this.#groupRenderer.render({ label, count: end - start, collapsed }),
+                this.#groupRenderer.render({label, count: end - start, collapsed}),
                 body
             );
             scroll.appendChild(group);
@@ -541,21 +544,24 @@ export class PanelRenderer {
 
     #ensureToggle(position) {
         if (this.#toggle) {
-            // le provider a changé sans clear() (adopt) : on met simplement la position à jour
             if (typeof position === "string") this.#toggle.dataset.pos = position;
             return;
         }
-        const toggle = this.#toggleRenderer.render({ position });
-        toggle.addEventListener("click", () => this.#setOpen(true));
-
+        const toggle = this.#toggleRenderer.render({position});
+        toggle.addEventListener("click", () => this.#setOpen(!this.#open));
         this.#toggle = toggle;
         this.#host.appendChild(toggle);
     }
 
     #setOpen(open) {
         this.#open = open;
-        if (this.#panel) this.#panel.dataset.open = String(open); // the CSS slides the panel and hides it
-        if (this.#toggle) this.#toggle.hidden = open;
+        if (this.#panel) this.#panel.dataset.open = String(open);
+        const toggle = this.#toggle;
+        if (toggle) {
+            toggle.dataset.open = String(open);
+            toggle.setAttribute("aria-expanded", String(open));
+            this.#toggleRenderer.update?.(toggle, open); // optional: a custom renderer may adapt its labels
+        }
     }
 }
 

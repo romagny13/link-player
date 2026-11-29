@@ -55,6 +55,7 @@ export class LinkPlayer {
     #binder = new CommandBinder();
     #registry;
     #store;
+    #widthStore;
     #persistence;
     #meta;
     #views;
@@ -110,6 +111,7 @@ export class LinkPlayer {
         this.#activeClass = activeClass;
         this.#activeWhenPlaying = activeWhenPlaying;
 
+        this.#widthStore = defaultStore();
         this.#store = store ?? (useStorage ? defaultStore() : new MemoryStore());
         this.#persistence = new PersistenceBehavior({store: this.#store, enabled: useStorage});
         this.#registry = registry ?? new ProviderRegistry([
@@ -132,7 +134,7 @@ export class LinkPlayer {
             })
         });
 
-        this.#regionOptions = { currentBehavior, boundaryBehavior, fullscreen: toFullscreenMode(fullscreen, "native") };
+        this.#regionOptions = {currentBehavior, boundaryBehavior, fullscreen: toFullscreenMode(fullscreen, "native")};
         this.#panelOptions = {panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer};
 
         this.on("change", onChange);
@@ -244,14 +246,21 @@ export class LinkPlayer {
         const {panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer} = this.#panelOptions;
 
         region.use(new FormatBehavior())
-            .use(new MetaBehavior({ meta: this.#meta }))
+            .use(new MetaBehavior({meta: this.#meta}))
             .use(new MuteBehavior())
             .use(new FullscreenBehavior())
-            .use(new PanelBehavior({ panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails) }))
+            .use(new PanelBehavior({
+                panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails),
+                store: this.#widthStore
+            }))
             .use(this.#persistence); // one instance, shared: it keeps one subscription per region
 
         if (this.#activeClass)
-            region.use(new ActiveLinkBehavior({binder: this.#binder, activeClass: this.#activeClass, whenPlaying: this.#activeWhenPlaying}));
+            region.use(new ActiveLinkBehavior({
+                binder: this.#binder,
+                activeClass: this.#activeClass,
+                whenPlaying: this.#activeWhenPlaying
+            }));
         region.on("*", (event) => this.#events.emit(event.type, event));
         return region;
     }

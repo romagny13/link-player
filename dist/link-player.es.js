@@ -1505,13 +1505,24 @@ var MuteBehavior = class {
 */
 var PanelBehavior = class {
 	#panel;
+	#store;
 	#off = null;
 	#drawn = null;
-	/** @param {PanelRenderer} panel */
-	constructor({ panel }) {
+	#widths = null;
+	/** @param {PanelRenderer} panel  @param {{get,set,remove}} [store] */
+	constructor({ panel, store = null }) {
 		this.#panel = panel;
+		this.#store = store;
 	}
 	attach(region) {
+		if (this.#store) {
+			const key = `panel:${region.name}`;
+			this.#widths = {
+				get: () => this.#store.get(key)?.width ?? null,
+				set: (width) => this.#store.set(key, { width }),
+				clear: () => this.#store.remove(key)
+			};
+		}
 		this.#off = region.afterNavigate((ctx) => this.#sync(ctx));
 	}
 	dispose() {
@@ -1529,6 +1540,7 @@ var PanelBehavior = class {
 				iframe: root,
 				info,
 				current: index,
+				widths: this.#widths,
 				togglePosition: view.togglePosition ?? void 0,
 				onSelectItem: (i) => region.selectItem(i)
 			});
@@ -1543,6 +1555,7 @@ var PanelBehavior = class {
 			iframe: root,
 			info,
 			current: index,
+			widths: this.#widths,
 			togglePosition: view.togglePosition ?? void 0,
 			onSelectItem: (i) => region.selectItem(i)
 		});
@@ -1665,7 +1678,7 @@ var CSS$1 = `
 :where([data-lp-positioned]){position:relative}
 :where([data-lp-fullscreen]){background:#000}
 :where([data-lp-fullscreen] iframe){width:100%;height:100%;aspect-ratio:auto}
-:where([data-lp-fullscreen=css]){position:fixed;inset:0;z-index:2147483647;margin:0}
+[data-lp-fullscreen=css]{position:fixed!important;inset:0;z-index:2147483647;margin:0}
 
 :where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);cursor:pointer;opacity:0;transition:opacity .15s}
 :where(.lp-fullscreen-button[data-position=bottom-right]){right:12px;bottom:12px}
@@ -4045,6 +4058,11 @@ var ToggleRenderer = class {
 		else Object.assign(button.style, position);
 		return button;
 	}
+	update(button, open) {
+		const label = open ? "Hide playlist" : "Show playlist";
+		button.title = label;
+		button.setAttribute("aria-label", label);
+	}
 };
 // src/ui/ThumbnailService.js
 var ThumbnailService = class {
@@ -4203,9 +4221,11 @@ var PANEL_CSS = `
 :where(.lp-group-head[aria-expanded=false])::after{transform:translateY(1px) rotate(-45deg)}
 :where(.lp-group[data-collapsed] .lp-group-items){display:none}
 
-:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s}
+:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
 :where(.lp-toggle[data-pos=top-right]){top:8px;right:60px}
 :where(.lp-toggle[data-pos=bottom-left]){left:140px;bottom:20px}
+/* open panel: the right-anchored toggle moves to the left of the panel */
+:where(.lp-toggle[data-pos=top-right][data-open=true]){right:calc(var(--lp-w,176px) + 8px)}
 :where(.lp-host:hover .lp-toggle,.lp-toggle:focus-visible){opacity:1}
 @media(hover:none){:where(.lp-toggle){opacity:1}}
 
@@ -4217,6 +4237,7 @@ var PANEL_CSS = `
     position-visibility:anchors-visible}
   :where(.lp-host[data-lp-anchored] .lp-toggle){position-anchor:var(--lp-anchor);position-visibility:anchors-visible}
   :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=top-right]){top:calc(anchor(top,0px) + 8px);right:calc(anchor(right,0px) + 60px)}
+  :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=top-right][data-open=true]){right:calc(anchor(right,0px) + var(--lp-w,176px) + 8px)}
   :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=bottom-left]){left:calc(anchor(left,0px) + 140px);bottom:calc(anchor(bottom,0px) + 20px)}
 }
 
@@ -4228,7 +4249,7 @@ var PANEL_CSS = `
 .lp-host .lp-panel button.lp-close:hover{background:var(--_hover)}
 .lp-host .lp-panel button.lp-group-head{padding:12px 16px;border:0;border-bottom:1px solid var(--_line);border-radius:0;background:transparent;color:var(--_text-on);font:inherit;font-size:14px;font-weight:700;line-height:normal;box-shadow:none;transform:none;transition:none}
 .lp-host .lp-panel button.lp-group-head:hover{background:var(--_hover)}
-.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s}
+.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
 .lp-host .lp-panel a.lp-chan{color:var(--_muted);text-decoration:none}
 .lp-host .lp-panel a.lp-chan:hover{color:var(--_text-on);text-decoration:underline}
 .lp-host .lp-panel :is(.lp-item,.lp-group-head,.lp-close):focus-visible{outline:2px solid var(--_accent);outline-offset:-2px}
@@ -4260,6 +4281,7 @@ var PanelRenderer = class {
 	#toggleRenderer = null;
 	#groupRenderer = null;
 	#revealRaf = 0;
+	#minWidth = 176;
 	#options = {
 		handleWidth: 10,
 		header: true,
@@ -4289,7 +4311,9 @@ var PanelRenderer = class {
 		this.#info = info;
 		this.#onSelectItem = onSelectItem;
 		this.#current = current ?? info.index ?? null;
-		this.#defaultWidth = items.some((item) => item.thumbnail) ? 280 : 176;
+		const hasThumb = items.some((item) => item.thumbnail);
+		this.#minWidth = hasThumb ? 250 : 176;
+		this.#defaultWidth = hasThumb ? 280 : 200;
 		this.#setupHost(host);
 		this.#setupAnchor(iframe);
 		const saved = Number(widths?.get());
@@ -4368,8 +4392,8 @@ var PanelRenderer = class {
 	}
 	#setWidth(px) {
 		const box = this.#iframe?.offsetWidth || this.#host?.clientWidth || 0;
-		const min = 240;
-		const max = Math.max(min, box * .7);
+		const min = this.#minWidth;
+		const max = box ? Math.max(min, box * .7) : Infinity;
 		const width = Math.max(min, Math.min(max, Math.round(px)));
 		this.#host?.style.setProperty("--lp-w", `${width}px`);
 		this.#width = width;
@@ -4550,14 +4574,19 @@ var PanelRenderer = class {
 			return;
 		}
 		const toggle = this.#toggleRenderer.render({ position });
-		toggle.addEventListener("click", () => this.#setOpen(true));
+		toggle.addEventListener("click", () => this.#setOpen(!this.#open));
 		this.#toggle = toggle;
 		this.#host.appendChild(toggle);
 	}
 	#setOpen(open) {
 		this.#open = open;
 		if (this.#panel) this.#panel.dataset.open = String(open);
-		if (this.#toggle) this.#toggle.hidden = open;
+		const toggle = this.#toggle;
+		if (toggle) {
+			toggle.dataset.open = String(open);
+			toggle.setAttribute("aria-expanded", String(open));
+			this.#toggleRenderer.update?.(toggle, open);
+		}
 	}
 };
 // src/ui/tooltip/TooltipRenderer.js
@@ -4779,6 +4808,7 @@ var LinkPlayer = class {
 	#binder = new CommandBinder();
 	#registry;
 	#store;
+	#widthStore;
 	#persistence;
 	#meta;
 	#views;
@@ -4800,6 +4830,7 @@ var LinkPlayer = class {
 		this.#definitions = definitions;
 		this.#activeClass = activeClass;
 		this.#activeWhenPlaying = activeWhenPlaying;
+		this.#widthStore = defaultStore();
 		this.#store = store ?? (useStorage ? defaultStore() : new MemoryStore());
 		this.#persistence = new PersistenceBehavior({
 			store: this.#store,
@@ -4910,7 +4941,10 @@ var LinkPlayer = class {
 			...this.#regionOptions
 		});
 		const { panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer } = this.#panelOptions;
-		region.use(new FormatBehavior()).use(new MetaBehavior({ meta: this.#meta })).use(new MuteBehavior()).use(new FullscreenBehavior()).use(new PanelBehavior({ panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails) })).use(this.#persistence);
+		region.use(new FormatBehavior()).use(new MetaBehavior({ meta: this.#meta })).use(new MuteBehavior()).use(new FullscreenBehavior()).use(new PanelBehavior({
+			panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails),
+			store: this.#widthStore
+		})).use(this.#persistence);
 		if (this.#activeClass) region.use(new ActiveLinkBehavior({
 			binder: this.#binder,
 			activeClass: this.#activeClass,

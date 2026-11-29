@@ -6,7 +6,7 @@ const CSS = `
 :where([data-lp-positioned]){position:relative}
 :where([data-lp-fullscreen]){background:#000}
 :where([data-lp-fullscreen] iframe){width:100%;height:100%;aspect-ratio:auto}
-:where([data-lp-fullscreen=css]){position:fixed;inset:0;z-index:2147483647;margin:0}
+[data-lp-fullscreen=css]{position:fixed!important;inset:0;z-index:2147483647;margin:0}
 
 :where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);cursor:pointer;opacity:0;transition:opacity .15s}
 :where(.lp-fullscreen-button[data-position=bottom-right]){right:12px;bottom:12px}
