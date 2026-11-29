@@ -298,7 +298,7 @@ export class PanelRenderer {
     #setWidth(px) {
         // snapshot (initial / drag); the live clamp is done by max-width in the CSS
         const box = this.#iframe?.offsetWidth || this.#host?.clientWidth || 0;
-        const min = 120;
+        const min = 240;
         const max = Math.max(min, box * 0.7);
 
         const width = Math.max(min, Math.min(max, Math.round(px)));
