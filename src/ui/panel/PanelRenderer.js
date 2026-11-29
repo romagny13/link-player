@@ -256,6 +256,7 @@ export class PanelRenderer {
         this.#current = null;
         this.#collapsed = null;
         this.#host?.style.removeProperty("--lp-w");
+        this.#host?.style.removeProperty("--lp-panel-w");
         this.#host?.classList.remove("lp-host");
         this.#host = null;
         this.#iframe = null;
@@ -308,7 +309,13 @@ export class PanelRenderer {
         const width = Math.max(min, Math.min(max, Math.round(px)));
         this.#host?.style.setProperty("--lp-w", `${width}px`);
         this.#width = width;
+        this.#syncOffset();
         return width;
+    }
+
+    /** Visible width of the panel (0 when closed), for what has to stay beside it (the fullscreen button). */
+    #syncOffset() {
+        this.#host?.style.setProperty("--lp-panel-w", this.#open === false ? "0px" : `${this.#width}px`);
     }
 
     // ─── Resize handle ───
@@ -555,6 +562,7 @@ export class PanelRenderer {
 
     #setOpen(open) {
         this.#open = open;
+        this.#syncOffset();
         if (this.#panel) this.#panel.dataset.open = String(open);
         const toggle = this.#toggle;
         if (toggle) {

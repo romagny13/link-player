@@ -9,19 +9,21 @@ const CSS = `
 [data-lp-fullscreen=css]{position:fixed!important;inset:0;z-index:2147483647;margin:0}
 
 :where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);cursor:pointer;opacity:0;transition:opacity .15s}
-:where(.lp-fullscreen-button[data-position=bottom-right]){right:12px;bottom:12px}
+:where(.lp-fullscreen-button[data-position=bottom-right]){bottom:12px}
 :where(.lp-fullscreen-button[data-position=bottom-left]){left:12px;bottom:12px}
-:where(.lp-fullscreen-button[data-position=top-right]){right:12px;top:12px}
+:where(.lp-fullscreen-button[data-position=top-right]){top:12px}
 :where(.lp-fullscreen-button[data-position=top-left]){left:12px;top:12px}
-:where(.lp-fullscreen-button[data-position=middle-right]){right:12px;top:50%;margin-top:-18px}
+:where(.lp-fullscreen-button[data-position=middle-right]){top:50%;margin-top:-18px}
 :where(.lp-fullscreen-button[data-position=middle-left]){left:12px;top:50%;margin-top:-18px}
+/* right side: beside the panel when it is open (--lp-panel-w is set by the panel; 0 when closed or without a panel) */
+:where(.lp-fullscreen-button[data-position$=right]){right:calc(12px + min(var(--lp-panel-w,0px),70%))}
 
 /* same display rule as .lp-toggle: hovering the region, keyboard focus, always visible on touch screens */
 :where(:hover) > .lp-fullscreen-button,.lp-fullscreen-button:focus-visible,:where([data-lp-fullscreen]) > .lp-fullscreen-button:focus-visible{opacity:1}
 @media(hover:none){:where(.lp-fullscreen-button){opacity:1}}
 
 /* Protection against page styles (button reset, :focus-visible), as for the toggle */
-.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font:inherit;line-height:1;box-shadow:none;transform:none;transition:opacity .15s}
+.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font:inherit;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
 .lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#f7931e);outline-offset:2px}
 `;
 
