@@ -91,7 +91,7 @@ var SOURCE_KINDS = Object.freeze({
 	FRAME: "frame",
 	DEFINITION: "definition"
 });
-var FORMATS$1 = Object.freeze({
+var FORMATS = Object.freeze({
 	LANDSCAPE: "landscape",
 	PORTRAIT: "portrait",
 	SQUARE: "square"
@@ -108,20 +108,33 @@ function toFormat(value) {
 		"reel",
 		"9/16",
 		"9:16"
-	].includes(v)) return FORMATS$1.PORTRAIT;
+	].includes(v)) return FORMATS.PORTRAIT;
 	if ([
 		"landscape",
 		"horizontal",
 		"wide",
 		"16/9",
 		"16:9"
-	].includes(v)) return FORMATS$1.LANDSCAPE;
+	].includes(v)) return FORMATS.LANDSCAPE;
 	if ([
 		"square",
 		"1/1",
 		"1:1"
-	].includes(v)) return FORMATS$1.SQUARE;
+	].includes(v)) return FORMATS.SQUARE;
 	return null;
+}
+/** UUID v4. randomUUID(). */
+function uniqueId() {
+	const c = globalThis.crypto;
+	if (typeof c?.randomUUID === "function") return c.randomUUID();
+	if (typeof c?.getRandomValues === "function") {
+		const b = c.getRandomValues(/* @__PURE__ */ new Uint8Array(16));
+		b[6] = b[6] & 15 | 64;
+		b[8] = b[8] & 63 | 128;
+		const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+		return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+	}
+	return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 // src/utils/Emitter.js
 /**
@@ -372,13 +385,17 @@ var RegionHost = class {
 		return found;
 	}
 	regions(root, targetIds = []) {
-		const targetElements = /* @__PURE__ */ new Map();
-		for (const id of targetIds) {
-			if (targetElements.has(id)) continue;
-			const element = root.querySelector(`#${cssEscape(id)}`);
-			if (element) targetElements.set(id, element);
+		const found = /* @__PURE__ */ new Map();
+		for (const element of root.querySelectorAll("[data-region]")) {
+			const name = element.dataset.region.trim();
+			if (name && !found.has(name)) found.set(name, element);
 		}
-		return [...targetElements].map(([name, element]) => ({
+		for (const id of targetIds) {
+			if (found.has(id)) continue;
+			const element = root.querySelector(`#${cssEscape(id)}`);
+			if (element && !element.dataset.region?.trim()) found.set(id, element);
+		}
+		return [...found].map(([name, element]) => ({
 			name,
 			element
 		}));
@@ -432,8 +449,15 @@ var RegionCatalog = class {
 		if (known && known !== name) throw new Error(`Element <${element.localName}${element.id ? `#${element.id}` : ""}> is already the region '${known}', it cannot also be '${name}'`);
 		const region = this.get(name);
 		if (region.element !== element) {
+			const previous = region.element;
+			if (previous) this.#names.delete(previous);
 			this.#names.set(element, name);
-			region.attach(element);
+			try {
+				region.attach(element);
+			} catch (error) {
+				this.#names.delete(element);
+				throw error;
+			}
 		}
 		return region;
 	}
@@ -447,6 +471,7 @@ var RegionCatalog = class {
 	dispose() {
 		this.#regions.forEach((region) => region.dispose());
 		this.#regions.clear();
+		this.#names = /* @__PURE__ */ new WeakMap();
 	}
 };
 // src/page/CommandBinder.js
@@ -460,7 +485,6 @@ var CommandBinder = class {
 	/** @returns {boolean} false when the element is already a command (of this binder or of another owner). */
 	bind(element, region, key, { autoplay = false, index, params } = {}) {
 		if (this.#bindings.has(element) || !claim(element, this)) return false;
-		if (!claim(element, this)) return false;
 		const onClick = (event) => {
 			event.preventDefault();
 			region.activate(key, {
@@ -611,6 +635,7 @@ var Region = class {
 	* @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
 	*/
 	constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native" }) {
+		if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause") throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
 		if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop") throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
 		this.#name = name;
 		this.#adapter = adapter;
@@ -1175,7 +1200,7 @@ var VideoInfo = class {
 		this.#duration = duration;
 		this.#showOnInit = showOnInit;
 		this.#extra = extra;
-		this.#format = toFormat(format) ?? FORMATS$1.LANDSCAPE;
+		this.#format = toFormat(format) ?? FORMATS.LANDSCAPE;
 		this.#mute = toBoolean(mute);
 		this.#source = source;
 		this.#key = key ?? `${this.#provider}:${this.#videoId}`;
@@ -1497,7 +1522,17 @@ var PanelBehavior = class {
 	#sync({ region, info, index, view, reason }) {
 		if (!view?.root || !info.isPlaylist) return this.#clear();
 		const root = view.root;
-		if (this.#drawn?.info === info && this.#drawn.root === root && reason !== "meta") return this.#panel.setCurrent(index);
+		if (this.#drawn?.info === info && this.#drawn.root === root) {
+			if (reason !== "meta") return this.#panel.setCurrent(index);
+			return this.#panel.render({
+				host: region.element,
+				iframe: root,
+				info,
+				current: index,
+				togglePosition: view.togglePosition ?? void 0,
+				onSelectItem: (i) => region.selectItem(i)
+			});
+		}
 		this.#panel.clear();
 		this.#drawn = {
 			info,
@@ -1995,7 +2030,7 @@ var VideoListInfo = class {
 		this.#autoplay = autoplay;
 		this.#videoIds = [...videoIds];
 		this.#extra = extra;
-		this.#format = toFormat(format) ?? FORMATS$1.LANDSCAPE;
+		this.#format = toFormat(format) ?? FORMATS.LANDSCAPE;
 		this.#mute = toBoolean(mute);
 		this.#source = source;
 		this.#key = key ?? `${this.#provider}:list:${this.#videoIds.join(",")}`;
@@ -2071,7 +2106,7 @@ var PlaylistInfo = class {
 		this.#showOnInit = showOnInit;
 		this.#autoplay = autoplay;
 		this.#extra = extra;
-		this.#format = toFormat(format) ?? FORMATS$1.LANDSCAPE;
+		this.#format = toFormat(format) ?? FORMATS.LANDSCAPE;
 		this.#mute = toBoolean(mute);
 		this.#source = source;
 		this.#key = key ?? `${this.#provider}:playlist:${this.#playlistId}`;
@@ -2207,7 +2242,7 @@ var YouTubeInfoParser = class extends InfoParser {
 					kind: "video",
 					videoId,
 					startSeconds: timeToSeconds(p.get("t")),
-					format: FORMATS$1.PORTRAIT,
+					format: FORMATS.PORTRAIT,
 					source: url
 				});
 			}
@@ -2255,7 +2290,7 @@ var YouTubeInfoParser = class extends InfoParser {
 		if (!urlInfos) throw new Error(`Invalid iframe src: "${frame.src || "(empty)"}"`);
 		const host = frame.parentElement;
 		if (!host) throw new Error(`Iframe has no parent element (src: "${frame.src || "(empty)"}")`);
-		const target = host.id ||= `host:${crypto.randomUUID()}`;
+		const target = host.id ||= `host:${uniqueId()}`;
 		const source = {
 			url: urlInfos.source,
 			element: frame,
@@ -3117,7 +3152,7 @@ var OkruInfoParser = class extends InfoParser {
 		if (!urlInfos) throw new Error(`Invalid iframe src: "${frame.src || "(empty)"}"`);
 		const host = frame.parentElement;
 		if (!host) throw new Error(`Iframe has no parent element (src: "${frame.src || "(empty)"}")`);
-		const target = host.id ||= `host:${crypto.randomUUID()}`;
+		const target = host.id ||= `host:${uniqueId()}`;
 		switch (urlInfos.kind) {
 			case "video": return new VideoInfo({
 				provider: "okru",
@@ -3498,7 +3533,7 @@ var OkruView = class extends MediaView {
 		}
 	}
 	get canMute() {
-		return this.#urlBuilder.supportsMute;
+		return false;
 	}
 	load(info, { autoplay = false, index = 0 } = {}) {
 		this.#items = info instanceof VideoListInfo ? info.videoIds.map((id, i) => ({
@@ -3902,6 +3937,56 @@ var YouTubeMetaResolver = class {
 		});
 	}
 };
+// src/ui/panel/GroupBySeason.js
+var SEASON_RE$1 = /\b(?:saison|season)\s*0*(\d{1,3})\b|\bs0*(\d{1,2})(?:\b|(?=e\d))/i;
+/**
+* Splits the items into seasons: [{ label, start, end }] (end exclusive), or null when grouping is useless.
+* @param {Array} items Items with `item.title`.
+* @param {number[]|null} counts Explicit number of items per season; when absent, "Season 2" / "S02E05" are read from the titles.
+*/
+function groupBySeason$1(items, counts = null) {
+	const n = items.length;
+	if (counts?.length) {
+		const groups = [];
+		let start = 0;
+		counts.forEach((count, i) => {
+			if (start < n) {
+				groups.push({
+					label: `Season ${i + 1}`,
+					start,
+					end: Math.min(start + count, n)
+				});
+				start += count;
+			}
+		});
+		if (start < n) groups.push({
+			label: "Other",
+			start,
+			end: n
+		});
+		return groups.length > 1 ? groups : null;
+	}
+	const seasons = items.map((item) => {
+		const match = SEASON_RE$1.exec(item.title ?? "");
+		return match ? +(match[1] || match[2]) : null;
+	});
+	const first = seasons.find((season) => season !== null);
+	if (first === void 0) return null;
+	let current = first > 1 ? 1 : null;
+	const groups = [];
+	seasons.forEach((season, i) => {
+		if (season !== null) current = season;
+		const last = groups[groups.length - 1];
+		if (last && last.key === current) last.end = i + 1;
+		else groups.push({
+			key: current,
+			label: current === null ? "Other" : `Season ${current}`,
+			start: i,
+			end: i + 1
+		});
+	});
+	return groups.length > 1 ? groups : null;
+}
 // src/ui/panel/GroupRenderer.js
 /** The head of a season: the button that folds / unfolds it. */
 var GroupRenderer = class {
@@ -4057,56 +4142,6 @@ var ItemRenderer = class {
 		return row;
 	}
 };
-// src/ui/panel/GroupBySeason.js
-var SEASON_RE$1 = /\b(?:saison|season)\s*0*(\d{1,3})\b|\bs0*(\d{1,2})(?:\b|(?=e\d))/i;
-/**
-* Splits the items into seasons: [{ label, start, end }] (end exclusive), or null when grouping is useless.
-* @param {Array} items Items with `item.title`.
-* @param {number[]|null} counts Explicit number of items per season; when absent, "Season 2" / "S02E05" are read from the titles.
-*/
-function groupBySeason$1(items, counts = null) {
-	const n = items.length;
-	if (counts?.length) {
-		const groups = [];
-		let start = 0;
-		counts.forEach((count, i) => {
-			if (start < n) {
-				groups.push({
-					label: `Season ${i + 1}`,
-					start,
-					end: Math.min(start + count, n)
-				});
-				start += count;
-			}
-		});
-		if (start < n) groups.push({
-			label: "Other",
-			start,
-			end: n
-		});
-		return groups.length > 1 ? groups : null;
-	}
-	const seasons = items.map((item) => {
-		const match = SEASON_RE$1.exec(item.title ?? "");
-		return match ? +(match[1] || match[2]) : null;
-	});
-	const first = seasons.find((season) => season !== null);
-	if (first === void 0) return null;
-	let current = first > 1 ? 1 : null;
-	const groups = [];
-	seasons.forEach((season, i) => {
-		if (season !== null) current = season;
-		const last = groups[groups.length - 1];
-		if (last && last.key === current) last.end = i + 1;
-		else groups.push({
-			key: current,
-			label: current === null ? "Other" : `Season ${current}`,
-			start: i,
-			end: i + 1
-		});
-	});
-	return groups.length > 1 ? groups : null;
-}
 // src/ui/panel/PanelRenderer.js
 var PANEL_CSS = `
 :where(.lp-panel){
@@ -4236,7 +4271,7 @@ var PanelRenderer = class {
 		this.#setupHost(host);
 		this.#setupAnchor(iframe);
 		const saved = Number(widths?.get());
-		this.#setWidth(saved > 0 ? saved : this.#defaultWidth);
+		this.#setWidth(saved > 0 ? saved : this.#panel ? this.#width : this.#defaultWidth);
 		this.#ensurePanel();
 		this.#ensureResizeHandle(widths);
 		this.#fillPanel(items);
@@ -4913,7 +4948,7 @@ var LinkPlayer = class {
 		}
 		const host = frame.parentElement;
 		if (!host) throw new Error(`No parent element for ${describe(frame)} (detached from the DOM?)`);
-		const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id || `host:${crypto.randomUUID()}`);
+		const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id || `host:${uniqueId()}`);
 		this.#catalog.bind(name, host).adopt(frame, provider.getInfoFromFrame(frame));
 	}
 	#init(region) {
@@ -4983,6 +5018,6 @@ function groupBySeason(items, counts = null) {
 	});
 	return groups.length > 1 ? groups : null;
 }
-export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS$1 as FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeDataApi, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
+export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeDataApi, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
 
 //# sourceMappingURL=link-player.es.js.map
