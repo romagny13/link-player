@@ -23,8 +23,7 @@ export class MediaProvider {
         throw new Error(`${this.constructor.name} must implement getInfoFromDefinition().`);
     }
 
-    /** @param {{iframe?: HTMLIFrameElement}} [options]  an iframe: the view ADOPTS it instead of creating one. */
-    createView({iframe = null} = {}) {
+    createView({ iframe = null, fullscreen = true } = {}) {
         throw new Error(`${this.constructor.name} must implement createView().`);
     }
 }

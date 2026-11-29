@@ -47,13 +47,22 @@ export class RegionHost {
     }
 
     regions(root, targetIds = []) {
-        const targetElements = new Map(); // id -> element (a name found twice: the first wins)
-        for (const id of targetIds) {
-            if (targetElements.has(id)) continue;
-            const element = root.querySelector(`#${cssEscape(id)}`);
-            if (element) targetElements.set(id, element);
+        const found = new Map();   // name -> élément
+
+        // 1. data-region
+        for (const element of root.querySelectorAll("[data-region]")) {
+            const name = element.dataset.region.trim();
+            if (name && !found.has(name)) found.set(name, element);
         }
-        return [...targetElements].map(([name, element]) => ({name, element}));
+
+        // 2. id
+        for (const id of targetIds) {
+            if (found.has(id)) continue;
+            const element = root.querySelector(`#${cssEscape(id)}`);
+            if (element && !element.dataset.region?.trim()) found.set(id, element);
+        }
+
+        return [...found].map(([name, element]) => ({name, element}));
     }
 
     frames(root) {

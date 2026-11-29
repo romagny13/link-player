@@ -1,3 +1,5 @@
+import {FORMATS} from "../utils/helpers.js";
+
 export class FormatBehavior {
     #off = null;
     #el = null;

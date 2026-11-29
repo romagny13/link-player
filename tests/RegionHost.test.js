@@ -19,6 +19,15 @@ describe("RegionHost.links", () => {
         expect(found.target).toBe("player");
     });
 
+    it("data-region prime sur l'id, premier élément gagnant", () => {
+        document.body.innerHTML = `
+      <div id="box" data-region="main"></div>
+      <div data-region="main"></div>
+      <div id="side"></div>`;
+        const names = new RegionHost().regions(document, ["box", "side"]).map((r) => r.name);
+        expect(names.sort()).toEqual(["main", "side"]);
+    });
+
     it("target = null quand data-target est absent ou vide", () => {
         html(`<a data-link href="https://a.test/1">1</a><a data-link data-target="" href="https://a.test/2">2</a>`);
         expect(host.links(document).map((l) => l.target)).toEqual([null, null]);

@@ -3,6 +3,8 @@ import {VideoInfo} from "../../models/VideoInfo.js";
 import {VideoListInfo} from "../../models/VideoListInfo.js";
 import {PlaylistInfo} from "../../models/PlaylistInfo.js";
 import {YouTubeIframeBridge, YouTubeBridgeEvent} from "./YouTubeIframeBridge.js";
+import {restrictIframeFullscreen, withYouTubeFsOff} from "../../utils/fullscreen.js";
+
 
 /**
  * A YouTube iframe + its bridge. The iframe is created once (src), then driven with API commands:
@@ -21,20 +23,21 @@ export class YouTubeView extends MediaView {
      * @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
      * @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
      */
-    constructor({builder, createIframe = null, iframe = null}) {
+    constructor({ builder, createIframe = null, iframe = null, fullscreen = true }) {
         super();
         this.#builder = builder;
         this.#createIframe = createIframe;
         if (iframe) {
-            this.#prepareAdopted(iframe);
+            this.#prepareAdopted(iframe, { fullscreen });
             this.#attach(iframe, false);
         }
     }
 
     get canMute() { return true; }
 
-    /** Without enablejsapi the commands would never be sent: the iframe is reloaded once with it. */
-    #prepareAdopted(iframe) {
+    /** Without enablejsapi the commands would never be sent: the iframe is reloaded once with it (and once for a removed permission: it only applies at the next navigation). */
+    #prepareAdopted(iframe, {fullscreen}) {
+        const restricted = !fullscreen && restrictIframeFullscreen(iframe);
         try {
             const url = new URL(iframe.src);
             const origin = this.#builder.origin;
@@ -44,9 +47,12 @@ export class YouTubeView extends MediaView {
                 url.searchParams.set("origin", origin);
                 changed = true;
             }
-            if (changed) iframe.src = url.href;
-        } catch {
-        }
+            if (!fullscreen && url.searchParams.get("fs") !== "0") {
+                url.searchParams.set("fs", "0");
+                changed = true;
+            }
+            if (changed || restricted) iframe.src = url.href;
+        } catch {}
     }
 
     load(info, {autoplay = false, index = 0} = {}) {
@@ -120,9 +126,9 @@ export class YouTubeView extends MediaView {
         this.#bridge = new YouTubeIframeBridge(iframe);
         this.#bridge.subscribe((e) => this.#onBridgeEvent(e), {
             types: [
-                YouTubeBridgeEvent.PlaylistIndexChange, YouTubeBridgeEvent.VideoEnded,
-                YouTubeBridgeEvent.VideoPlay, YouTubeBridgeEvent.VideoPause,
+                YouTubeBridgeEvent.PlaylistIndexChange, YouTubeBridgeEvent.VideoEnded, YouTubeBridgeEvent.VideoPlay, YouTubeBridgeEvent.VideoPause,
                 YouTubeBridgeEvent.MuteChange, YouTubeBridgeEvent.VolumeChange,
+                YouTubeBridgeEvent.TimeUpdate,
                 YouTubeBridgeEvent.Error
             ]
         });
@@ -145,6 +151,8 @@ export class YouTubeView extends MediaView {
                 muted: e.muted,
                 volume: e.volume == null ? null : e.volume / 100
             });
+            case YouTubeBridgeEvent.TimeUpdate:
+                return this.emit({ type: "time", time: e.time, duration: e.duration });
             case YouTubeBridgeEvent.Error:
                 return this.emit({type: "error", error: new Error(`YouTube player error ${e.code}`)});
         }

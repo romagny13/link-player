@@ -262,6 +262,87 @@
 			return new MemoryStore();
 		}
 	}
+	// src/utils/fullscreen.js
+	/**
+	* Fullscreen: the policy (a mode), the permission of an iframe, and the (prefixed) Fullscreen API on an element.
+	*
+	* Modes (what the region does about fullscreen):
+	*   "native"  the embed keeps its own fullscreen button (the iframe alone goes fullscreen: nothing of ours is visible).
+	*   "host"    the iframe loses its fullscreen permission (its own button disappears) and FullscreenBehavior adds a
+	*             button that puts the region ELEMENT in fullscreen: the panel and the controls stay visible.
+	*   "off"     no fullscreen at all (the iframe loses its permission, no button of ours).
+	*/
+	var FULLSCREEN_MODES = Object.freeze({
+		NATIVE: "native",
+		HOST: "host",
+		OFF: "off"
+	});
+	var VALID = new Set(Object.values(FULLSCREEN_MODES));
+	/**
+	* @param value     "native" | "host" | "off", or a boolean (true = "native", false = "off"); "false" / "0" / "none" = "off".
+	* @param fallback  returned when `value` is undefined / null / "".
+	* @throws {TypeError} on any other value.
+	*/
+	function toFullscreenMode(value, fallback = void 0) {
+		if (value === void 0 || value === null || value === "") return fallback;
+		if (value === true) return FULLSCREEN_MODES.NATIVE;
+		if (value === false) return FULLSCREEN_MODES.OFF;
+		const text = String(value).trim().toLowerCase();
+		if (text === "true" || text === "1") return FULLSCREEN_MODES.NATIVE;
+		if (text === "false" || text === "0" || text === "none") return FULLSCREEN_MODES.OFF;
+		if (VALID.has(text)) return text;
+		throw new TypeError(`Invalid fullscreen '${value}': expected "native", "host" or "off".`);
+	}
+	var splitAllow = (allow) => String(allow ?? "").split(";").map((s) => s.trim()).filter(Boolean);
+	var isFullscreenToken = (token) => /^fullscreen(\s|$)/.test(token);
+	/** The `allow` list of an iframe without its "fullscreen" entry. */
+	function stripFullscreenFromAllow(allow) {
+		return splitAllow(allow).filter((token) => !isFullscreenToken(token)).join("; ");
+	}
+	/**
+	* Removes the fullscreen permission of an existing iframe (`allowfullscreen` and "fullscreen" in `allow`).
+	* A new permission only applies at the next navigation of the iframe: the caller reloads it when this returns true.
+	* @returns {boolean} true when something was removed.
+	*/
+	function restrictIframeFullscreen(iframe) {
+		let changed = false;
+		if (iframe.hasAttribute("allowfullscreen")) {
+			iframe.removeAttribute("allowfullscreen");
+			changed = true;
+		}
+		const allow = iframe.getAttribute("allow");
+		if (allow !== null) {
+			const stripped = stripFullscreenFromAllow(allow);
+			if (stripped !== splitAllow(allow).join("; ")) {
+				iframe.setAttribute("allow", stripped);
+				changed = true;
+			}
+		}
+		return changed;
+	}
+	var fullscreenElement = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
+	/** false on iPhone Safari (only <video> elements can go fullscreen there) and where the page forbids it. */
+	function canFullscreen(element) {
+		return (document.fullscreenEnabled ?? document.webkitFullscreenEnabled ?? false) && Boolean(element.requestFullscreen ?? element.webkitRequestFullscreen);
+	}
+	/** @returns {Promise<void>} rejects when the browser refuses (no user gesture...). */
+	async function enterFullscreen(element) {
+		await (element.requestFullscreen ?? element.webkitRequestFullscreen).call(element);
+	}
+	async function leaveFullscreen() {
+		const exit = document.exitFullscreen ?? document.webkitExitFullscreen;
+		if (exit && fullscreenElement()) await exit.call(document);
+	}
+	/** YouTube keeps its fullscreen button even without the iframe permission: fs=0 removes it. */
+	function withYouTubeFsOff(src) {
+		try {
+			const url = new URL(src, location.href);
+			url.searchParams.set("fs", "0");
+			return url.href;
+		} catch {
+			return src;
+		}
+	}
 	// src/page/RegionHost.js
 	/**
 	* ROLE: look at a DOM scope and say what is in it. Nothing else.
@@ -492,6 +573,10 @@
 		muted: null,
 		volume: null
 	});
+	var NO_CLOCK = Object.freeze({
+		time: null,
+		duration: null
+	});
 	/**
 	* ROLE: a named place of the page that shows ONE info at a time (single active region).
 	* It owns: the infos (by key), the journal, the active view, the hooks and the behaviors.
@@ -530,6 +615,8 @@
 		#deferred = null;
 		#from = null;
 		#sound = NO_SOUND;
+		#fullscreen;
+		#clock = NO_CLOCK;
 		/**
 		* @param {object} options
 		* @param {ContentAdapter} options.adapter  How views are laid out in the element.
@@ -537,13 +624,14 @@
 		* @param {"toggle"|"skip"|"playPause"} [options.currentBehavior] What activate() does on the info already shown.
 		* @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
 		*/
-		constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop" }) {
+		constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native" }) {
 			if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop") throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
 			this.#name = name;
 			this.#adapter = adapter;
 			this.#views = views;
 			this.#currentBehavior = currentBehavior;
 			this.#boundary = boundaryBehavior;
+			this.#fullscreen = toFullscreenMode(fullscreen, "native");
 		}
 		get name() {
 			return this.#name;
@@ -584,6 +672,20 @@
 		}
 		get volume() {
 			return this.#sound.volume;
+		}
+		/** "native" | "host" | "off": the data-fullscreen of the region element wins over the option. */
+		get fullscreenMode() {
+			try {
+				return toFullscreenMode(this.#element?.dataset?.fullscreen, this.#fullscreen);
+			} catch {
+				return this.#fullscreen;
+			}
+		}
+		get time() {
+			return this.#clock.time;
+		}
+		get duration() {
+			return this.#clock.duration;
 		}
 		get canGoBack() {
 			return this.#journal.canGoBack;
@@ -699,7 +801,7 @@
 		adopt(iframe, info, { index = 0, params } = {}) {
 			if (!this.#element || iframe.parentElement !== this.#element) throw new Error(`Region '${this.#name}': an adopted iframe must be a child of the region element`);
 			const held = this.add(info);
-			const view = this.#views.adopt(iframe, held);
+			const view = this.#views.adopt(iframe, held, this.#viewOptions());
 			this.#dropView();
 			this.#journal.push({
 				info: held,
@@ -846,6 +948,9 @@
 			this.#hooks.clear();
 			this.#events.clear();
 		}
+		#viewOptions() {
+			return { fullscreen: this.fullscreenMode === "native" };
+		}
 		#need(key) {
 			const info = this.#infos.get(key);
 			if (!info) throw new Error(`No info found for key '${key}' in region '${this.#name}'`);
@@ -894,7 +999,7 @@
 			} else if (autoplay) this.#view.play();
 		}
 		#render(info, index, autoplay) {
-			const view = this.#views.create(info);
+			const view = this.#views.create(info, this.#viewOptions());
 			const previous = {
 				view: this.#view,
 				info: this.#viewInfo,
@@ -905,6 +1010,7 @@
 			this.#observed = index;
 			this.#playerState = null;
 			this.#sound = NO_SOUND;
+			this.#clock = NO_CLOCK;
 			this.#unsubscribe = view.subscribe((event) => this.#onViewEvent(view, event));
 			try {
 				view.load(info, {
@@ -943,6 +1049,7 @@
 			this.#unsubscribe = null;
 			this.#playerState = null;
 			this.#sound = NO_SOUND;
+			this.#clock = NO_CLOCK;
 			this.#adapter.clear();
 			this.#retire(view, unsubscribe);
 		}
@@ -972,6 +1079,15 @@
 				this.#events.emit("sound", {
 					region: this,
 					...this.#sound
+				});
+			} else if (event.type === "time") {
+				this.#clock = {
+					time: event.time,
+					duration: event.duration ?? this.#clock.duration
+				};
+				this.#events.emit("time", {
+					region: this,
+					...this.#clock
 				});
 			} else if (event.type === "error") this.report(event.error);
 		}
@@ -1014,11 +1130,14 @@
 		constructor(registry) {
 			this.#registry = registry;
 		}
-		create(info) {
-			return this.#registry.get(info.provider).createView();
+		create(info, { fullscreen = true } = {}) {
+			return this.#registry.get(info.provider).createView({ fullscreen });
 		}
-		adopt(iframe, info) {
-			return this.#registry.get(info.provider).createView({ iframe });
+		adopt(iframe, info, { fullscreen = true } = {}) {
+			return this.#registry.get(info.provider).createView({
+				iframe,
+				fullscreen
+			});
 		}
 	};
 	// src/utils/ValueChecks.js
@@ -1519,6 +1638,149 @@
 			return `state:${region.name}`;
 		}
 	};
+	// src/behaviors/FullscreenBehavior.js
+	var STYLE_ID = "lp-fullscreen-style";
+	var CSS$1 = `
+:where([data-lp-positioned]){position:relative}
+:where([data-lp-fullscreen]){background:#000}
+:where([data-lp-fullscreen] iframe){width:100%;height:100%;aspect-ratio:auto}
+:where([data-lp-fullscreen=css]){position:fixed;inset:0;z-index:2147483647;margin:0}
+
+:where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);cursor:pointer;opacity:0;transition:opacity .15s}
+:where(.lp-fullscreen-button[data-position=bottom-right]){right:12px;bottom:12px}
+:where(.lp-fullscreen-button[data-position=bottom-left]){left:12px;bottom:12px}
+:where(.lp-fullscreen-button[data-position=top-right]){right:12px;top:12px}
+:where(.lp-fullscreen-button[data-position=top-left]){left:12px;top:12px}
+:where(.lp-fullscreen-button[data-position=middle-right]){right:12px;top:50%;margin-top:-18px}
+:where(.lp-fullscreen-button[data-position=middle-left]){left:12px;top:50%;margin-top:-18px}
+
+/* same display rule as .lp-toggle: hovering the region, keyboard focus, always visible on touch screens */
+:where(:hover) > .lp-fullscreen-button,.lp-fullscreen-button:focus-visible,:where([data-lp-fullscreen]) > .lp-fullscreen-button:focus-visible{opacity:1}
+@media(hover:none){:where(.lp-fullscreen-button){opacity:1}}
+
+/* Protection against page styles (button reset, :focus-visible), as for the toggle */
+.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font:inherit;line-height:1;box-shadow:none;transform:none;transition:opacity .15s}
+.lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#f7931e);outline-offset:2px}
+`;
+	var ICON_ENTER = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\"/></svg>";
+	var ICON_EXIT = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5\"/></svg>";
+	/**
+	* ROLE: in "host" mode (region.fullscreenMode), a button that puts the region ELEMENT in fullscreen, so what lives
+	* next to the iframe (panel, toggle, controls) stays visible. In the other modes it does nothing.
+	*
+	* - The browser refuses element fullscreen (iPhone...): the element is made "fullscreen" in CSS (position: fixed).
+	* - `data-lp-fullscreen` on the element: "native" or "css" while it is fullscreen (styles hook; the iframe fills it).
+	* - The button is placed by `view.fullscreenPosition` (default "bottom-right", where the embeds have theirs).
+	*/
+	var FullscreenBehavior = class {
+		#labels;
+		#region = null;
+		#host = null;
+		#button = null;
+		#offs = [];
+		#restorePosition = null;
+		#onKey = (event) => event.key === "Escape" && this.#exit();
+		#onChange = () => this.#refresh();
+		/** @param {{enter?: string, exit?: string}} [options.labels] Texts of the button (title and aria-label). */
+		constructor({ labels = {} } = {}) {
+			this.#labels = {
+				enter: "Fullscreen",
+				exit: "Exit fullscreen",
+				...labels
+			};
+		}
+		attach(region) {
+			this.#region = region;
+			this.#offs.push(region.afterNavigate((ctx) => this.#sync(ctx)));
+			document.addEventListener("fullscreenchange", this.#onChange);
+			document.addEventListener("webkitfullscreenchange", this.#onChange);
+		}
+		dispose() {
+			this.#offs.forEach((off) => off());
+			this.#offs.length = 0;
+			document.removeEventListener("fullscreenchange", this.#onChange);
+			document.removeEventListener("webkitfullscreenchange", this.#onChange);
+			this.#remove();
+		}
+		#sync({ view, reason }) {
+			const host = this.#region.element;
+			if (!(host && view?.root && reason !== "detach" && this.#region.fullscreenMode === "host")) return this.#remove();
+			if (host !== this.#host) {
+				this.#remove();
+				this.#host = host;
+			}
+			this.#ensureButton(view);
+		}
+		#ensureButton(view) {
+			injectStyles(STYLE_ID, CSS$1);
+			const host = this.#host;
+			if (!this.#button) {
+				const button = document.createElement("button");
+				button.type = "button";
+				button.className = "lp-fullscreen-button";
+				button.addEventListener("click", () => this.#toggle());
+				this.#button = button;
+				if (getComputedStyle(host).position === "static") {
+					host.setAttribute("data-lp-positioned", "");
+					this.#restorePosition = true;
+				}
+				host.append(button);
+			}
+			this.#button.dataset.position = view.fullscreenPosition ?? "bottom-right";
+			this.#refresh();
+		}
+		#active() {
+			const host = this.#host;
+			return host !== null && (fullscreenElement() === host || host.getAttribute("data-lp-fullscreen") === "css");
+		}
+		#toggle() {
+			if (!this.#host) return;
+			if (this.#active()) return this.#exit();
+			if (!canFullscreen(this.#host)) return this.#enterCss();
+			enterFullscreen(this.#host).catch(() => this.#enterCss());
+		}
+		#enterCss() {
+			this.#host?.setAttribute("data-lp-fullscreen", "css");
+			document.addEventListener("keydown", this.#onKey);
+			this.#refresh();
+		}
+		#exit() {
+			const host = this.#host;
+			if (!host) return;
+			if (host.getAttribute("data-lp-fullscreen") === "css") {
+				host.removeAttribute("data-lp-fullscreen");
+				document.removeEventListener("keydown", this.#onKey);
+				this.#refresh();
+			} else if (fullscreenElement() === host) leaveFullscreen().catch(() => {});
+		}
+		/** Follows the real state (Escape, the browser UI...). */
+		#refresh() {
+			const host = this.#host;
+			if (!host) return;
+			if (fullscreenElement() === host) host.setAttribute("data-lp-fullscreen", "native");
+			else if (host.getAttribute("data-lp-fullscreen") === "native") host.removeAttribute("data-lp-fullscreen");
+			if (!this.#button) return;
+			const active = this.#active();
+			const label = active ? this.#labels.exit : this.#labels.enter;
+			this.#button.innerHTML = active ? ICON_EXIT : ICON_ENTER;
+			this.#button.title = label;
+			this.#button.setAttribute("aria-label", label);
+			this.#button.setAttribute("aria-pressed", String(active));
+		}
+		#remove() {
+			const host = this.#host;
+			if (host) {
+				if (this.#active()) this.#exit();
+				host.removeAttribute("data-lp-fullscreen");
+				if (this.#restorePosition) host.removeAttribute("data-lp-positioned");
+			}
+			document.removeEventListener("keydown", this.#onKey);
+			this.#button?.remove();
+			this.#button = null;
+			this.#restorePosition = null;
+			this.#host = null;
+		}
+	};
 	// src/providers/ProviderRegistry.js
 	var ProviderRegistry = class {
 		#providers = /* @__PURE__ */ new Map();
@@ -1573,8 +1835,7 @@
 		getInfoFromDefinition(definition) {
 			throw new Error(`${this.constructor.name} must implement getInfoFromDefinition().`);
 		}
-		/** @param {{iframe?: HTMLIFrameElement}} [options]  an iframe: the view ADOPTS it instead of creating one. */
-		createView({ iframe = null } = {}) {
+		createView({ iframe = null, fullscreen = true } = {}) {
 			throw new Error(`${this.constructor.name} must implement createView().`);
 		}
 	};
@@ -2242,6 +2503,8 @@
 		kind = "media";
 		/** Where the panel toggle sits (a presentation hint of the provider's embed). */
 		togglePosition = null;
+		/** Where the fullscreen button of FullscreenBehavior sits ("bottom-right" | "bottom-left" | "top-right" | "top-left"|"middle-right"|"middle-left"). */
+		fullscreenPosition = "middle-right";
 		#root = null;
 		#owned = false;
 		#listeners = /* @__PURE__ */ new Set();
@@ -2531,20 +2794,21 @@
 		* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
 		* @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
 		*/
-		constructor({ builder, createIframe = null, iframe = null }) {
+		constructor({ builder, createIframe = null, iframe = null, fullscreen = true }) {
 			super();
 			this.#builder = builder;
 			this.#createIframe = createIframe;
 			if (iframe) {
-				this.#prepareAdopted(iframe);
+				this.#prepareAdopted(iframe, { fullscreen });
 				this.#attach(iframe, false);
 			}
 		}
 		get canMute() {
 			return true;
 		}
-		/** Without enablejsapi the commands would never be sent: the iframe is reloaded once with it. */
-		#prepareAdopted(iframe) {
+		/** Without enablejsapi the commands would never be sent: the iframe is reloaded once with it (and once for a removed permission: it only applies at the next navigation). */
+		#prepareAdopted(iframe, { fullscreen }) {
+			const restricted = !fullscreen && restrictIframeFullscreen(iframe);
 			try {
 				const url = new URL(iframe.src);
 				const origin = this.#builder.origin;
@@ -2554,7 +2818,11 @@
 					url.searchParams.set("origin", origin);
 					changed = true;
 				}
-				if (changed) iframe.src = url.href;
+				if (!fullscreen && url.searchParams.get("fs") !== "0") {
+					url.searchParams.set("fs", "0");
+					changed = true;
+				}
+				if (changed || restricted) iframe.src = url.href;
 			} catch {}
 		}
 		load(info, { autoplay = false, index = 0 } = {}) {
@@ -2653,6 +2921,7 @@
 				YouTubeBridgeEvent.VideoPause,
 				YouTubeBridgeEvent.MuteChange,
 				YouTubeBridgeEvent.VolumeChange,
+				YouTubeBridgeEvent.TimeUpdate,
 				YouTubeBridgeEvent.Error
 			] });
 			this.#bridge.connect();
@@ -2680,6 +2949,11 @@
 					type: "sound",
 					muted: e.muted,
 					volume: e.volume == null ? null : e.volume / 100
+				});
+				case YouTubeBridgeEvent.TimeUpdate: return this.emit({
+					type: "time",
+					time: e.time,
+					duration: e.duration
 				});
 				case YouTubeBridgeEvent.Error: return this.emit({
 					type: "error",
@@ -2741,13 +3015,19 @@
 			return this;
 		}
 		/** @param {string} name  a preset ("youtube", "okru"...), or any name: then only `overrides` apply. */
-		create(name, src, overrides = {}) {
-			return makeIframe({
+		/** @param {boolean} [overrides.fullscreen=true] false: no allowfullscreen, no "fullscreen" in allow. */
+		create(name, src, { fullscreen = true, ...overrides } = {}) {
+			const options = {
 				allowFullscreen: true,
 				...this.#presets.get(name),
 				...overrides,
 				src
-			});
+			};
+			if (!fullscreen) {
+				options.allowFullscreen = false;
+				if (options.allow) options.allow = stripFullscreenFromAllow(options.allow);
+			}
+			return makeIframe(options);
 		}
 	};
 	// src/providers/youtube/YouTubeProvider.js
@@ -2777,11 +3057,12 @@
 			if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 			return this.#infoParser.parseDefinition(definition);
 		}
-		createView({ iframe = null } = {}) {
+		createView({ iframe = null, fullscreen = true } = {}) {
 			return new YouTubeView({
 				builder: this.#embedSrcBuilder,
-				createIframe: (src) => this.#iframes.create("youtube", src),
-				iframe
+				createIframe: (src) => this.#iframes.create("youtube", fullscreen ? src : withYouTubeFsOff(src), { fullscreen }),
+				iframe,
+				fullscreen
 			});
 		}
 	};
@@ -3221,11 +3502,14 @@
 		* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
 		* @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
 		*/
-		constructor({ urlBuilder, createIframe = null, iframe = null }) {
+		constructor({ urlBuilder, createIframe = null, iframe = null, fullscreen = true }) {
 			super();
 			this.#urlBuilder = urlBuilder;
 			this.#createIframe = createIframe;
-			if (iframe) this.#attach(iframe, false);
+			if (iframe) {
+				if (!fullscreen && restrictIframeFullscreen(iframe)) iframe.src = iframe.src;
+				this.#attach(iframe, false);
+			}
 		}
 		get canMute() {
 			return this.#urlBuilder.supportsMute;
@@ -3300,6 +3584,7 @@
 				OkruBridgeEvent.VideoEnded,
 				OkruBridgeEvent.MuteChange,
 				OkruBridgeEvent.VolumeChange,
+				OkruBridgeEvent.TimeUpdate,
 				OkruBridgeEvent.Error
 			] });
 			this.#bridge.connect();
@@ -3329,6 +3614,11 @@
 					type: "sound",
 					muted: e.muted,
 					volume: e.volume
+				});
+				case OkruBridgeEvent.TimeUpdate: return this.emit({
+					type: "time",
+					time: e.time,
+					duration: e.duration
 				});
 				case OkruBridgeEvent.Error: return this.emit({
 					type: "error",
@@ -3360,11 +3650,12 @@
 			if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 			return this.#infoParser.parseDefinition(definition);
 		}
-		createView({ iframe = null } = {}) {
+		createView({ iframe = null, fullscreen = true } = {}) {
 			return new OkruView({
 				urlBuilder: this.#urlBuilder,
-				createIframe: (src) => this.#iframes.create("okru", src),
-				iframe
+				createIframe: (src) => this.#iframes.create("okru", src, { fullscreen }),
+				iframe,
+				fullscreen
 			});
 		}
 	};
@@ -4457,7 +4748,7 @@
 		#events = new Emitter();
 		#initialized = /* @__PURE__ */ new WeakSet();
 		#detachers = /* @__PURE__ */ new Set();
-		constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
+		constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
 			this.#root = resolveScope(scope);
 			this.#isGlobal = this.#root === null;
 			this.#id = this.#isGlobal ? "lp-global" : `lp-${scopeLabel(scope, this.#root)}`;
@@ -4488,7 +4779,8 @@
 			});
 			this.#regionOptions = {
 				currentBehavior,
-				boundaryBehavior
+				boundaryBehavior,
+				fullscreen: toFullscreenMode(fullscreen, "native")
 			};
 			this.#panelOptions = {
 				panelOptions,
@@ -4575,7 +4867,7 @@
 				...this.#regionOptions
 			});
 			const { panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer } = this.#panelOptions;
-			region.use(new FormatBehavior()).use(new MetaBehavior({ meta: this.#meta })).use(new MuteBehavior()).use(new PanelBehavior({ panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails) })).use(this.#persistence);
+			region.use(new FormatBehavior()).use(new MetaBehavior({ meta: this.#meta })).use(new MuteBehavior()).use(new FullscreenBehavior()).use(new PanelBehavior({ panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails) })).use(this.#persistence);
 			if (this.#activeClass) region.use(new ActiveLinkBehavior({
 				binder: this.#binder,
 				activeClass: this.#activeClass,
@@ -4711,7 +5003,9 @@
 		ContentAdapter: () => ContentAdapter,
 		Emitter: () => Emitter,
 		FORMATS: () => FORMATS$1,
+		FULLSCREEN_MODES: () => FULLSCREEN_MODES,
 		FormatBehavior: () => FormatBehavior,
+		FullscreenBehavior: () => FullscreenBehavior,
 		GroupRenderer: () => GroupRenderer,
 		HeaderRenderer: () => HeaderRenderer,
 		IframeFactory: () => IframeFactory,
@@ -4749,7 +5043,8 @@
 		applyDefinition: () => applyDefinition,
 		applyItems: () => applyItems,
 		defaultStore: () => defaultStore,
-		groupBySeason: () => groupBySeason
+		groupBySeason: () => groupBySeason,
+		toFullscreenMode: () => toFullscreenMode
 	}));
 });
 

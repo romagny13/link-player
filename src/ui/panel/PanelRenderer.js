@@ -1,9 +1,9 @@
 import {injectStyles} from "../../utils/dom.js";
+import {groupBySeason} from "./GroupBySeason.js";
 import {GroupRenderer} from "./GroupRenderer.js";
 import {HeaderRenderer} from "./HeaderRenderer.js";
 import {ToggleRenderer} from "./ToggleRenderer.js";
 import {ItemRenderer} from "./ItemRenderer.js";
-import {groupBySeason} from "./GroupBySeason.js";
 
 export const PANEL_CSS = `
 :where(.lp-panel){
@@ -164,7 +164,7 @@ export class PanelRenderer {
         this.#setupAnchor(iframe);
 
         const saved = Number(widths?.get());
-        this.#setWidth(saved > 0 ? saved : this.#defaultWidth);
+        this.#setWidth(saved > 0 ? saved : (this.#panel ? this.#width : this.#defaultWidth));
 
         this.#ensurePanel();
         this.#ensureResizeHandle(widths);

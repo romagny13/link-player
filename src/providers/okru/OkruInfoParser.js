@@ -7,7 +7,7 @@ import {
     toInt,
     describe,
     toFormat,
-    toBoolean
+    uniqueId
 } from "../../utils/helpers.js";
 import {VideoInfo} from "../../models/VideoInfo.js";
 import {VideoListInfo} from "../../models/VideoListInfo.js";
@@ -106,7 +106,7 @@ export class OkruInfoParser extends InfoParser {
         const host = frame.parentElement;
         if (!host) throw new Error(`Iframe has no parent element (src: "${frame.src || '(empty)'}")`);
 
-        const target = (host.id ||= `host:${crypto.randomUUID()}`);
+        const target = (host.id ||= `host:${uniqueId()}`);
         switch (urlInfos.kind) {
             case "video":
                 return new VideoInfo({

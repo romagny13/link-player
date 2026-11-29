@@ -19,17 +19,18 @@ lp.on("state", ({region, state}) => { /* playing, paused, ended */ });
 **What you get out of the box**
 
 - **A playlist panel for YouTube embeds.** Playlists and lists of video ids get a built-in panel (resizable, collapsible, keyboard-friendly, grouped by season if you want), even on an iframe that is already in your page.
-- **A clean API to drive the iframe.** Play, pause, seek, next / previous item, mute and volume, plus events (`change`, `state`, `sound`, `error`). It talks to the player through `postMessage`: no `iframe_api` script, no global callback.
+- **A clean API to drive the iframe.** Play, pause, seek, next / previous item, mute and volume, plus events (`change`, `state`, `sound`, `time`, `error`). It talks to the player through `postMessage`: no `iframe_api` script, no global callback.
 - **Smart iframe handling.** A new iframe is created only when the *info* changes. Same info + another item = a single player command (YouTube) or a `src` change (OK.ru), never a new player.
 - **Three ways to declare videos**: HTML links, JavaScript definitions, or adopted `<iframe>`s. Without JavaScript, links still open the video page.
 - **YouTube Shorts and formats.** Landscape, portrait (9/16, Shorts are detected) or square, exposed on the container for your CSS.
+- **Fullscreen your way.** Keep the embed's own button (`native`), use a button of ours that puts the *whole region* in fullscreen so the panel stays visible (`host`), or turn fullscreen off (`off`). Falls back to a CSS fullscreen where the browser refuses (iPhone).
 - **Autoplay that works.** Start muted to play on page load, mute / unmute from your own button.
 - **Titles, channels and durations** completed through the YouTube Data API (cached), with your declared values always winning.
 - **Resume where you left off.** Optional persistence of the last item per region.
 
 **Built to be extended**
 
-- **Behaviors.** Panel, metadata, persistence, active link, format and mute are small plug-ins of a region. Write your own on the public hook API (`afterNavigate`, events, commands): skip-intro buttons, analytics, auto-next...
+- **Behaviors.** Panel, metadata, persistence, active link, format, mute and fullscreen are small plug-ins of a region. Write your own on the public hook API (`afterNavigate`, events, commands): skip-intro buttons, analytics, auto-next...
 - **Providers.** Support another platform by writing a provider and a view. YouTube and OK.ru are built the same way.
 - **Pluggable UI.** Panel, items, header, toggle, groups and tooltip renderers can all be replaced or extended (vertical cards for Shorts, for example).
 - **Regions.** Each container is a `Region`: one active item, a navigation journal (back / forward), hooks and behaviors. A region exists before its container does, and shows its *current* state as soon as the container is found.
@@ -78,7 +79,7 @@ Clicking the link renders the player inside `#player-a`. Without JavaScript the 
 
 > Serve the page over `http(s)` (for example `npx vite`). ES modules do not load from `file://`, and the YouTube player needs a real page origin.
 
-A **target** is the `id` of its container. The container is looked up by id **inside the scan root** (the `scope`, or the document).
+A **target** is the name of a region: the `id` of its container, or the value of its `data-region` attribute (see [Naming a container](#naming-a-container)). The container is looked up **inside the scan root** (the `scope`, or the document).
 
 ---
 
@@ -118,6 +119,7 @@ An iframe already in the page (YouTube `embed` or OK.ru `videoembed`) is parsed,
 - An adopted YouTube iframe is reloaded **once** when its URL lacks `enablejsapi=1` or `origin`, otherwise commands would never reach it.
 - An adopted YouTube iframe with `mute=1` in its URL is a muted info (see [Sound](#sound)).
 - An embed URL does not tell the format: an adopted iframe is `landscape` unless you say otherwise (see [Format](#format)).
+- When the region's [fullscreen mode](#fullscreen) is `host` or `off`, the iframe loses its fullscreen permission and is reloaded once for it to apply.
 - Iframes created by a region are claimed and never adopted again.
 
 ---
@@ -143,6 +145,8 @@ An iframe already in the page (YouTube `embed` or OK.ru `videoembed`) is parsed,
 | `data-extra` | Free string kept on the info object (not parsed) |
 
 `data-*` booleans follow one rule: attribute present, `""` or `"true"` → true; absent, `"false"`, `"0"`, `"no"` → false.
+
+> `data-fullscreen` is **not** a link attribute: it goes on the **container** of a region (see [Fullscreen](#fullscreen)).
 
 **Single videos vs lists.** `data-title`, `data-thumbnail`, `data-channel`... describe a **single video**. For a list or playlist, describe the items with `data-videos` (by position for a list; each item needs a `videoId` for a playlist), or let the YouTube Data API / OK.ru `labels=` fill them. The tooltip of a list link shows its first item.
 
@@ -203,8 +207,9 @@ new LinkPlayer({ /* all optional */ })
 | `definitions` | Array of code definitions |
 | `autoScan` | Scan at construction (default `true`; call `scan()` yourself otherwise) |
 | `defaultTarget` | Target for links and definitions without one |
-| `currentBehavior` | A **click** on the link of the info already shown: `"toggle"` (default, hides / shows the container), `"skip"` (nothing), `"playPause"` (plays or pauses, the visibility does not change). `region.navigate()` always navigates, whatever this option says |
-| `boundaryBehavior` | `nextInfo()` / `previousInfo()` at the ends of the list: `"stop"` (default) or `"loop"` (needs 2 infos or more) |
+| `currentBehavior` | A **click** on the link of the info already shown: `"toggle"` (default, hides / shows the container), `"skip"` (nothing), `"playPause"` (plays or pauses, the visibility does not change). `region.navigate()` always navigates, whatever this option says. Any other value throws from the constructor |
+| `boundaryBehavior` | `nextInfo()` / `previousInfo()` at the ends of the list: `"stop"` (default) or `"loop"` (needs 2 infos or more). Any other value throws from the constructor |
+| `fullscreen` | What regions do about fullscreen: `"native"` (default), `"host"` or `"off"` (`true` = `"native"`, `false` = `"off"`). `data-fullscreen` on a container overrides it. An invalid value throws. See [Fullscreen](#fullscreen) |
 | `activeClass` | Class (or array / space-separated list) put on the links of the info being shown. Default `"is-active"`; `null` or `""` disables |
 | `activeWhenPlaying` | `true`: the active class is only there while the player plays (default `false`: while the info is shown) |
 | `useStorage`, `store` | Persist `{key, index}` per region. The default store is `localStorage` when reachable, memory otherwise. `store` replaces it (`get(key)`, `set(key, value, ttlMs)`, `remove(key)`). The YouTube API cache uses the same store, so `useStorage: false` also keeps it in memory |
@@ -232,7 +237,7 @@ new LinkPlayer({ /* all optional */ })
 | `nextInfo(name, options)` | Shortcut for `getRegion(name).nextInfo(options)` → `boolean` |
 | `previousInfo(name, options)` | Shortcut for `getRegion(name).previousInfo(options)` → `boolean` |
 | `refreshMeta(name, key?, {force})` | Ask the metadata of an info again (default: the current info, forced) → `Promise<boolean>` |
-| `on(type, handler)` / `off(type, handler)` | Events of every region (`change`, `state`, `sound`, `before`, `error`, or `"*"`). `on` returns an unsubscribe function |
+| `on(type, handler)` / `off(type, handler)` | Events of every region (`change`, `state`, `sound`, `time`, `error`, or `"*"`). `on` returns an unsubscribe function |
 | `dispose()` | Remove listeners, regions, views and tooltips |
 | `id`, `isGlobal`, `regions` | Read-only state |
 
@@ -285,7 +290,9 @@ const region = lp.getRegion("main");
 | Inside a list / playlist | `previousItem()`, `nextItem()`, `selectItem(index, {autoplay})` |
 | Player | `play()`, `pause()`, `seekTo(seconds, {play})` |
 | Sound | `mute()`, `unmute()`, `toggleMute()`, `setVolume(0..1)`, `muted`, `volume`, `canMute` |
+| Clock | `time`, `duration` (seconds, `null` while unknown) |
 | Visibility | `toggle()`, `show()`, `hide()` (`hide` hides the container and pauses the player; it does not stop navigation) |
+| Fullscreen | `fullscreenMode` (`"native"` \| `"host"` \| `"off"`, read from `data-fullscreen`, else the option). See [Fullscreen](#fullscreen) |
 | Hooks | `afterNavigate(hook, {immediate})` → unsubscribe function, `use(behavior)`, `notify(reason)`, `report(error, context)`, `context(reason)` |
 | Wiring | `add(info)` (returns the info the region holds for this key), `attach(element)`, `detach()`, `adopt(iframe, info, {index, params})` |
 | Read | `name`, `element`, `view`, `current`, `currentIndex`, `currentParams`, `itemCount`, `infos`, `playerState`, `isVisible`, `canGoBack`, `canGoForward`, `canGoPreviousInfo`, `canGoNextInfo`, `canGoPreviousItem`, `canGoNextItem`, `has(key)`, `get(key)`, `isCurrent(key)` |
@@ -304,7 +311,7 @@ All indexes are **0-based**. `itemCount` is `0` for a single video and `null` wh
 | `change` | The navigation context: `{region, info, index, item, params, reason, view}`. `reason`: `navigate`, `replace`, `back`, `forward`, `restore`, `adopt`, `attach`, `detach`, `item`. Not emitted for `meta` and `immediate` (hooks only) nor for `show` / `hide` |
 | `state` | `{region, state, index}`, `state`: `playing`, `paused`, `ended`. `play()` / `pause()` assume their state at once |
 | `sound` | `{region, muted, volume}` (`volume` is 0..1, `null` when unknown). See [Sound](#sound) |
-| `before` | `{region, view, info}`: a **new view** was created and loaded, and is about to be inserted in the container. See [Before the view is placed](#before-the-view-is-placed) |
+| `time` | `{region, time, duration}` in seconds, as the player reports it (several times per second while playing). `region.time` / `region.duration` hold the last values; both are reset when the view changes |
 | `error` | `{region, error, info?}` (`{region, error, hook}` for a failing hook); on `lp`, scan errors come as `{error, element}` |
 
 #### Listening to events
@@ -342,6 +349,14 @@ lp.on("state", ({region, state}) => {
   if (state === "ended" && !region.canGoNextItem) {
     region.nextInfo();                            // autoplay is on by default
   }
+});
+```
+
+**`time`**: drive a progress bar.
+
+```js
+lp.on("time", ({region, time, duration}) => {
+  if (duration) bar.value = time / duration;
 });
 ```
 
@@ -391,6 +406,21 @@ A region can exist before its container does (a definition, a `region.navigate()
 - `show()`, `hide()` and the item / player commands do nothing without a container or a view (the boolean ones return `false`).
 - A container that leaves the DOM is released at the next `scan()` (reason `detach`): the view goes, the state stays. Binding a new container shows the current state again.
 - A container is bound to **one** region; binding it to a second name throws.
+
+### Naming a container
+
+A container gets its region name from `data-region`, or from its `id` when a link, a definition or `defaultTarget` names it:
+
+```html
+<div data-region="main"></div>                      <!-- region "main", no id needed -->
+<a href="https://youtu.be/ID" data-link data-target="main">Watch</a>
+```
+
+- `data-region` **wins over `id`**: `<div id="box" data-region="main">` is the region `main`; a target named `box` does not find it. Target `main`.
+- The name is trimmed; an empty `data-region` is ignored.
+- Two containers with the same name: the first one in document order is used.
+- Every `[data-region]` container found by a scan becomes a region, even when no link points to it (it stays empty until something does). A container found only by `id` still needs a link, a definition or `defaultTarget` to name it.
+- A container that leaves the page and comes back (or is replaced by another one with the same name) is bound again at the next `scan()`.
 
 ---
 
@@ -461,6 +491,63 @@ Accepted values and aliases: `portrait` (`vertical`, `short`, `shorts`, `reel`, 
 
 ---
 
+## Fullscreen
+
+Each region has a fullscreen **mode**. It decides who owns the fullscreen button and *what* goes fullscreen.
+
+| Mode | The iframe | What you get |
+|---|---|---|
+| `"native"` (default) | keeps its fullscreen permission | The embed's own button. **Only the iframe** goes fullscreen: the panel, the toggle and your controls are not visible |
+| `"host"` | loses its fullscreen permission (the embed's button disappears) | A button of ours, in the container. It puts the **whole region element** in fullscreen: the iframe, the playlist panel and everything you placed in the container stay visible |
+| `"off"` | loses its fullscreen permission | No fullscreen at all, no button |
+
+### Choosing a mode
+
+```js
+new LinkPlayer({fullscreen: "host"});        // every region
+```
+```html
+<!-- one region: data-fullscreen on the container wins over the option -->
+<div id="main" data-fullscreen="host"></div>
+<div id="clip" data-fullscreen="off"></div>
+```
+
+Accepted values: `native`, `host`, `off`, plus `true` (= `native`) and `false` / `"false"` / `"0"` / `"none"` (= `off`). Case and spaces do not matter. An invalid value in the **option** throws from the constructor; an invalid `data-fullscreen` is ignored and the option is used.
+
+The mode is read when a view is **created** (it decides the permission of the iframe, which only applies at the next navigation of an iframe). Changing `data-fullscreen` afterwards applies to the next view, not to the one already shown. Read the current mode with `region.fullscreenMode`.
+
+### The `host` button
+
+`FullscreenBehavior` adds a `<button class="lp-fullscreen-button">` to the container (the container gets `position: relative` through `data-lp-positioned` when it is static). It is shown on hover and on keyboard focus, and always on touch screens, like the panel toggle. Its position comes from the view (`view.fullscreenPosition`, `"middle-right"` by default): `"bottom-right"`, `"bottom-left"`, `"top-right"`, `"top-left"`, `"middle-right"` or `"middle-left"` (placed with `data-position` on the button).
+
+- **Real fullscreen first.** The button calls the Fullscreen API on the container (with the `webkit` prefix for Safari). Escape and the browser UI work as usual; the button follows the real state.
+- **CSS fallback.** Where the browser forbids it (iPhone Safari only allows `<video>` elements) or the request is refused, the container is made "fullscreen" with CSS (`position: fixed; inset: 0`). Escape leaves it.
+- **State on the container.** While fullscreen, the container carries `data-lp-fullscreen="native"` (browser fullscreen) or `data-lp-fullscreen="css"` (fallback). Use it in your CSS.
+- **Accessibility.** The button has a `title`, an `aria-label` and `aria-pressed`.
+
+```css
+/* anything you put next to the iframe stays visible while the container is fullscreen */
+#main[data-lp-fullscreen] .my-controls { display: flex; }
+
+/* the iframe fills the container, whatever its aspect ratio (already the default) */
+#main[data-lp-fullscreen] iframe { width: 100%; height: 100%; aspect-ratio: auto; }
+```
+
+Style the button with the same variables as the panel toggle: `--lp-toggle-bg`, `--lp-toggle-color`, `--lp-accent` (focus ring), `--lp-z`.
+
+### What happens to the iframe
+
+For `host` and `off`:
+
+- **Created iframes** are made without `allowfullscreen` and without `fullscreen` in `allow`. A YouTube iframe also gets `fs=0`: YouTube keeps its own fullscreen button even without the permission, and this removes it.
+- **Adopted iframes** have `allowfullscreen` and `fullscreen` removed from `allow` and are **reloaded once** so that the new permission applies (YouTube also gets `fs=0`, in the same reload as `enablejsapi` / `origin`). The reload happens only when something was actually removed.
+
+### Helpers
+
+The module `src/utils/fullscreen.js` is public and testable on its own: `FULLSCREEN_MODES`, `toFullscreenMode(value, fallback)`, `stripFullscreenFromAllow(allow)`, `restrictIframeFullscreen(iframe)`, `canFullscreen(element)`, `enterFullscreen(element)`, `leaveFullscreen()`, `fullscreenElement()` and `withYouTubeFsOff(src)`. `FULLSCREEN_MODES`, `toFullscreenMode` and `FullscreenBehavior` are exported from the bundle.
+
+---
+
 ## Sound
 
 ### Start muted
@@ -510,11 +597,12 @@ A behavior is `{attach(region), dispose?(region)}`. It lives as long as its regi
 | `FormatBehavior` | `data-lp-format` on the container |
 | `MetaBehavior` | Completes the metadata of an info the first time it is shown (`meta` reason) |
 | `MuteBehavior` | Mutes the views of muted infos |
+| `FullscreenBehavior` | In `host` mode, the fullscreen button and `data-lp-fullscreen` on the container (see [Fullscreen](#fullscreen)) |
 | `PanelBehavior` | Draws the playlist panel and keeps it on the playing item |
 | `PersistenceBehavior` | Saves and restores `{key, index}` |
-| `ActiveLinkBehavior` | The active class on the links |
+| `ActiveLinkBehavior` | The active class on the links (only when `activeClass` is set) |
 
-The order matters: hooks run in this order. `FormatBehavior` is first so that the iframe has its final size when the panel measures it.
+The order matters: hooks run in this order. `FormatBehavior` is first so that the iframe has its final size when the panel measures it. `FullscreenBehavior` comes before the panel so that the container is positioned when the panel anchors to it.
 
 Your own behavior, on a region:
 
@@ -527,17 +615,11 @@ region.use({
 });
 ```
 
-### Before the view is placed
-
-`region.on("before", ({region, view, info}) => ...)` fires when a **new view** has been created and loaded and is about to be inserted: `view.root` (the iframe) exists but is not in the DOM yet. Use it to adjust the iframe itself (attributes, `allow`, `loading`).
-
-It is **not** emitted when the item changes inside the same view, for `show` / `hide`, or when an iframe is adopted. For anything that depends on the current item (a class on the container, a label), use `afterNavigate`.
-
 ---
 
 ## Discovery without observer
 
-`RegionHost` only **discovers**: links (`[data-link]`), target containers (by `id`) and frames. It never manages regions. It does not watch the DOM: after injecting new markup, call:
+`RegionHost` only **discovers**: links (`[data-link]`), region containers (`[data-region]`, or an `id` matching a known target) and frames. It never manages regions. It does not watch the DOM: after injecting new markup, call:
 
 ```js
 lp.scan();
@@ -545,7 +627,7 @@ lp.scan();
 
 A new container is attached to its region (which shows its current state); new links are bound; new iframes are adopted. `scan()` is idempotent: what is already known is not handled twice. An element that cannot be handled does not stop the others; the error is reported through the `error` event (`{error, element}`).
 
-Handled elements carry `data-lp` (the name of their owner). This attribute is only a mirror for the dev tools: ownership lives in a `WeakMap`, so a cloned element is a new element.
+Handled elements carry `data-lp` (`lp` for a link, the region name for a container or an iframe a region owns). This attribute is only a mirror for the dev tools: ownership lives in a `WeakMap`, so a cloned element is a new element.
 
 ### Several instances
 
@@ -575,6 +657,7 @@ Your own resolver (`youtubeMeta`) needs `resolve(info, {force})` returning `[{id
 - No playlists. No sound control (see [Sound](#sound)).
 - Direct mode: `https://ok.ru/videoembed/ID?autoplay=1&fromTime=90`. With `okruEmbedBaseUrl` (relay): `<relay>?videoId=ID&autoplay=1&startSeconds=90&parentOrigin=…`.
 - A per-item `start` is applied.
+- Fullscreen: the permission of the iframe follows the region's [mode](#fullscreen) (the default preset allows it).
 - A relay is a small page that embeds the OK.ru iframe, forwards the player messages (`started`, `paused`, `ended`, `timeupdate`...) to your page and the commands (`play`, `pause`) to the player. It lets the view get the player state in a context where the direct embed does not report it.
 
 ---
@@ -603,7 +686,7 @@ A custom renderer can set `data-lp-action="close"` or `"toggle-group"` on any el
 
 ### CSS variables
 
-`--lp-bg`, `--lp-border`, `--lp-hover`, `--lp-text`, `--lp-text-active`, `--lp-muted`, `--lp-accent`, `--lp-w` (panel width), `--lp-z`, `--lp-font`, `--lp-toggle-bg`, `--lp-toggle-color`. Put `data-lp-theme="light"` on an ancestor for the light palette.
+`--lp-bg`, `--lp-border`, `--lp-hover`, `--lp-text`, `--lp-text-active`, `--lp-muted`, `--lp-accent`, `--lp-w` (panel width), `--lp-z`, `--lp-font`, `--lp-toggle-bg`, `--lp-toggle-color` (the last two also style the fullscreen button). Put `data-lp-theme="light"` on an ancestor for the light palette.
 
 ### Tooltip
 
@@ -628,16 +711,19 @@ A provider extends `MediaProvider`: an `id`, a `hosts` array, an optional `name`
 | `getInfoFromLink(element)` | `VideoInfo` / `VideoListInfo` / `PlaylistInfo` |
 | `getInfoFromFrame(iframe)` | the same, for an adopted iframe |
 | `getInfoFromDefinition(def)` | the same, from a code definition |
-| `createView({iframe})` | a view (below); an `iframe` means "adopt it" |
+| `createView({iframe, fullscreen})` | a view (below); an `iframe` means "adopt it". `fullscreen` is `false` when the region's mode is `host` or `off` |
 
 An info carries `format` and `mute` like the others; a new provider can set its own default format (a TikTok provider would use `portrait`).
 
-A **view** extends `MediaView`. It exposes `root` (the iframe), `owned`, `kind`, `togglePosition`, `canMute`, `load(info, {autoplay, index})`, `subscribe(listener)` (returns an unsubscribe function), `play()`, `pause()`, `next()`, `previous()`, `playAt(index)`, `seekTo(seconds, {play})`, `mute()`, `unmute()`, `setVolume(0..1)`, `dispose()`, and optionally `selectItem(info, index, {autoplay})`. The commands it does not support stay no-ops, and `canMute` stays `false`. It notifies:
+**Honouring `fullscreen: false`.** When the flag is `false`, the view must not leave the iframe fullscreen-capable: create it with `IframeFactory.create(name, src, {fullscreen})` (which drops `allowfullscreen` and the `fullscreen` entry of `allow`), and for an adopted iframe call `restrictIframeFullscreen(iframe)` (it returns `true` when something was removed: reload the iframe then, the permission only applies at the next navigation). If the embed keeps its own button anyway, remove it in its URL, as `withYouTubeFsOff()` does for YouTube.
+
+A **view** extends `MediaView`. It exposes `root` (the iframe), `owned`, `kind`, `togglePosition`, `fullscreenPosition` (where the `host` button sits, `"middle-right"` by default), `canMute`, `load(info, {autoplay, index})`, `subscribe(listener)` (returns an unsubscribe function), `play()`, `pause()`, `next()`, `previous()`, `playAt(index)`, `seekTo(seconds, {play})`, `mute()`, `unmute()`, `setVolume(0..1)`, `dispose()`, and optionally `selectItem(info, index, {autoplay})`. The commands it does not support stay no-ops, and `canMute` stays `false`. It notifies:
 
 ```
 {type: "itemChange", index}                 the playing item of a list changed
 {type: "state", state, index?}              "playing" | "paused" | "ended"
 {type: "sound", muted, volume}              volume 0..1
+{type: "time", time, duration}              seconds
 {type: "error", error}
 ```
 
@@ -648,23 +734,21 @@ A **view** extends `MediaView`. It exposes `root` (the iframe), `owned`, `kind`,
 ```
 src/
   LinkPlayer.js            composition root: builds the parts, wires them, scans the page
-  Region.js                single active item, journal, view, hooks, behaviors
-  RegionHost.js            discovery of links, containers and frames
-  RegionCatalog.js         name -> region, and the element of each region
-  NavigationJournal.js     history of {info, index, params}
-  MetaService.js           completes the metadata of an info
-  metaMerge.js             applies resolved metadata to infos
-  storage.js               JsonStore / MemoryStore
   umd.js                   entry of the UMD build
-  adapters/                ContentAdapter, SingleActiveAdapter (how views sit in the container)
-  behaviors/               Format, Meta, Mute, Panel, Persistence, ActiveLink
+  core/                    Region, RegionCatalog, NavigationJournal
+  page/                    RegionHost (discovery), CommandBinder (link -> command)
+  meta/                    MetaService, metaMerge (completes the metadata of an info)
+  behaviors/               Format, Meta, Mute, Fullscreen, Panel, Persistence, ActiveLink
   models/                  VideoInfo, VideoListInfo, PlaylistInfo, UrlInfo (+ SrcInfo)
-  providers/               ProviderRegistry, MediaProvider, InfoParser (base)
+  providers/               ProviderRegistry, MediaProvider, InfoParser, IframeFactory (base)
     youtube/               Provider, InfoParser, EmbedSrcBuilder, ThumbnailUrlBuilder, IframeBridge, View, DataApi, MetaResolver
     okru/                  Provider, InfoParser, EmbedSrcBuilder, IframeBridge, View
-  views/                   MediaView, ViewFactory, IframeFactory, CommandBinder
-  ui/                      PanelRenderer, Tooltip, ThumbnailService
-  utils/                   dom, Emitter, helpers, items, ownership, ValueChecks
+  views/                   MediaView, ViewFactory
+    adapters/              ContentAdapter, SingleActiveAdapter (how views sit in the container)
+  ui/                      ThumbnailService
+    panel/                 PanelRenderer, ItemRenderer, HeaderRenderer, ToggleRenderer, GroupRenderer, groupBySeason
+    tooltip/               Tooltip, TooltipRenderer
+  utils/                   dom, helpers, items, ownership, storage, fullscreen, Emitter, ValueChecks
 demo/index.html            demo page
 tests/                     Vitest (jsdom)
 ```
@@ -672,12 +756,14 @@ tests/                     Vitest (jsdom)
 ## Demo and tests
 
 - **Demo**: serve the project (`npx vite`) and open `demo/index.html`. It has one section per mode (links, definitions, adoption, YouTube Data API, dynamic scan, code only, global vs scoped, navigation buttons and behaviors, format and mute) and an event log.
-- **Tests**: `npx vitest run`.
+- **Tests**: `npx vitest run`. The fullscreen helpers are covered by `fullscreen.test.js` (jsdom does not implement the Fullscreen API: the tests define the `document` properties they need).
 
 ## Known limitations
 
 - **OK.ru cannot be muted** and has no volume control (see [Sound](#sound)). It has no playlists either.
 - **Format cannot be detected** from `youtu.be/ID` links or from embed URLs: declare it with `data-format` / `format`.
+- **Fullscreen mode is fixed per view.** `data-fullscreen` is read when a view is created; changing it later applies to the next view. Switching an adopted iframe to `host` / `off` reloads it once.
+- **`host` fullscreen is not available everywhere.** Browsers that refuse element fullscreen (iPhone Safari, pages that forbid it) get the CSS fallback: the container fills the viewport, but the browser's own chrome is not hidden.
 - **YouTube list indexes can drift.** The YouTube player owns its internal list: a deleted or private video is skipped, and a list started at an index above 0 is re-based on it. The player's indexes can then differ from the panel's. Check that every id of a list is playable.
 - **YouTube playlists (`list=`) ignore `index`**: `&index=` in the URL and `data-index` apply to video lists only. Use `region.navigate(key, {index})` from code.
 - **A per-item `start` is not applied on YouTube lists and playlists** (they are loaded with `startSeconds: 0`). It works on a single video and on OK.ru lists.

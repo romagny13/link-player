@@ -21,10 +21,16 @@ const players = [];
 
 afterEach(() => {
     regions.splice(0).forEach((region) => {
-        try { region.dispose(); } catch { /* already disposed */ }
+        try {
+            region.dispose();
+        } catch { /* already disposed */
+        }
     });
     players.splice(0).forEach((lp) => {
-        try { lp.dispose(); } catch { /* already disposed */ }
+        try {
+            lp.dispose();
+        } catch { /* already disposed */
+        }
     });
     document.body.innerHTML = "";
     vi.restoreAllMocks();
@@ -32,6 +38,7 @@ afterEach(() => {
 
 /* ------------------------------------------------------------------ */
 /* Region                                                              */
+
 /* ------------------------------------------------------------------ */
 
 /** A view that records what the region asks of it. `emit()` plays the part of the player. */
@@ -45,30 +52,63 @@ class FakeView extends MediaView {
         if (iframe) this.setRoot(iframe, false);
     }
 
-    get canMute() { return true; }
+    get canMute() {
+        return true;
+    }
 
     load(info, {autoplay = false, index = 0} = {}) {
         this.calls.push(["load", info.key, {autoplay, index}]);
         if (!this.root) this.setRoot(document.createElement("iframe"), true);
     }
 
-    play() { this.calls.push(["play"]); }
-    pause() { this.calls.push(["pause"]); }
-    next() { this.calls.push(["next"]); }
-    previous() { this.calls.push(["previous"]); }
-    playAt(index) { this.calls.push(["playAt", index]); }
-    seekTo(seconds, options) { this.calls.push(["seekTo", seconds, options]); }
-    mute() { this.calls.push(["mute"]); }
-    unmute() { this.calls.push(["unmute"]); }
-    setVolume(volume) { this.calls.push(["setVolume", volume]); }
-    selectItem(info, index, {autoplay = true} = {}) { this.calls.push(["selectItem", index, autoplay]); }
+    play() {
+        this.calls.push(["play"]);
+    }
+
+    pause() {
+        this.calls.push(["pause"]);
+    }
+
+    next() {
+        this.calls.push(["next"]);
+    }
+
+    previous() {
+        this.calls.push(["previous"]);
+    }
+
+    playAt(index) {
+        this.calls.push(["playAt", index]);
+    }
+
+    seekTo(seconds, options) {
+        this.calls.push(["seekTo", seconds, options]);
+    }
+
+    mute() {
+        this.calls.push(["mute"]);
+    }
+
+    unmute() {
+        this.calls.push(["unmute"]);
+    }
+
+    setVolume(volume) {
+        this.calls.push(["setVolume", volume]);
+    }
+
+    selectItem(info, index, {autoplay = true} = {}) {
+        this.calls.push(["selectItem", index, autoplay]);
+    }
 
     dispose() {
         this.disposed = true;
         super.dispose();
     }
 
-    named(name) { return this.calls.filter(([call]) => call === name); }
+    named(name) {
+        return this.calls.filter(([call]) => call === name);
+    }
 }
 
 const single = (id) => new VideoInfo({provider: "fake", target: "main", videoId: id});
@@ -991,7 +1031,7 @@ describe("Region", () => {
 
             region.adopt(iframe, info);
 
-            expect(factory.adopt).toHaveBeenCalledWith(iframe, info);
+            expect(factory.adopt).toHaveBeenCalledWith(iframe, info, {"fullscreen": true});
             expect(region.view).toBe(views[0]);
             expect(region.current).toBe(info);
             expect(region.has(info.key)).toBe(true);
@@ -1069,7 +1109,9 @@ describe("Region", () => {
         it("the context is frozen and carries the active view", () => {
             const {region, views} = shown();
             let seen;
-            region.afterNavigate((ctx) => { seen = ctx; });
+            region.afterNavigate((ctx) => {
+                seen = ctx;
+            });
 
             region.navigate("fake:a");
 
@@ -1122,7 +1164,9 @@ describe("Region", () => {
         it("a failing hook is reported and does not stop the others", () => {
             const {region} = shown();
             const boom = new Error("boom");
-            const bad = () => { throw boom; };
+            const bad = () => {
+                throw boom;
+            };
             const good = vi.fn();
             const errors = [];
             region.on("error", (event) => errors.push(event));
@@ -1240,7 +1284,8 @@ describe("Region", () => {
         });
 
         it("report() warns in the console when nobody listens", () => {
-            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {
+            });
             const {region} = makeRegion();
             const error = new Error("x");
 
@@ -1254,7 +1299,9 @@ describe("Region", () => {
             region.add(single("a"));
             const errors = [];
             region.on("error", (event) => errors.push(event));
-            factory.create.mockImplementationOnce(() => { throw new Error("no provider"); });
+            factory.create.mockImplementationOnce(() => {
+                throw new Error("no provider");
+            });
 
             expect(() => region.navigate("fake:a")).not.toThrow();
 
@@ -1274,7 +1321,9 @@ describe("Region", () => {
             region.on("error", (event) => errors.push(event));
             factory.create.mockImplementationOnce(() => {
                 const view = new FakeView();
-                view.load = () => { throw new Error("boom"); };
+                view.load = () => {
+                    throw new Error("boom");
+                };
                 return view;
             });
 

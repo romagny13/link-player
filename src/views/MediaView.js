@@ -14,7 +14,8 @@ export class MediaView {
     kind = "media";
     /** Where the panel toggle sits (a presentation hint of the provider's embed). */
     togglePosition = null;
-
+    /** Where the fullscreen button of FullscreenBehavior sits ("bottom-right" | "bottom-left" | "top-right" | "top-left"|"middle-right"|"middle-left"). */
+    fullscreenPosition = "middle-right";
     #root = null;
     #owned = false;
     #listeners = new Set();

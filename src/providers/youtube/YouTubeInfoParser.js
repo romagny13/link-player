@@ -8,7 +8,7 @@ import {
     describe,
     SOURCE_KINDS,
     FORMATS,
-    toFormat, toBoolean,
+    toFormat, toBoolean, uniqueId,
 
 } from "../../utils/helpers.js";
 import {VideoInfo} from "../../models/VideoInfo.js";
@@ -214,7 +214,7 @@ export class YouTubeInfoParser extends InfoParser {
                 `Iframe has no parent element (src: "${frame.src || "(empty)"}")`
             );
 
-        const target = (host.id ||= `host:${crypto.randomUUID()}`);
+        const target = (host.id ||= `host:${uniqueId()}`);
         const source = {url: urlInfos.source, element: frame, kind: SOURCE_KINDS.FRAME};
         switch (urlInfos.kind) {
             case "video":

@@ -2,6 +2,7 @@ import {NavigationJournal} from "./NavigationJournal.js";
 import {Emitter} from "../utils/Emitter.js";
 import {claim, release} from "../utils/ownership.js";
 import {itemCountOf, toIndex} from "../utils/items.js";
+import {toFullscreenMode} from "../utils/fullscreen.js";
 
 /** Navigation params are a SNAPSHOT: later changes of the caller's object do not leak into the history. */
 const freezeParams = (params) => (params ? Object.freeze({...params}) : NO_PARAMS);
@@ -10,7 +11,9 @@ const DEFERRED_AUTOPLAY_MS = 2000;
 const SILENT_REASONS = new Set(["meta", "immediate"]);
 
 const NO_PARAMS = Object.freeze({});
-const NO_SOUND = Object.freeze({muted: null, volume: null});   // + ici, hors de la classe
+const NO_SOUND = Object.freeze({muted: null, volume: null});
+const NO_CLOCK = Object.freeze({time: null, duration: null});
+
 
 /**
  * ROLE: a named place of the page that shows ONE info at a time (single active region).
@@ -50,6 +53,8 @@ export class Region {
     #deferred = null;    // { at } : autoplay requested while there was no element
     #from = null;
     #sound = NO_SOUND;
+    #fullscreen;
+    #clock = NO_CLOCK;
 
     /**
      * @param {object} options
@@ -58,7 +63,9 @@ export class Region {
      * @param {"toggle"|"skip"|"playPause"} [options.currentBehavior] What activate() does on the info already shown.
      * @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
      */
-    constructor({name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop"}) {
+    constructor({name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native"}) {
+        if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause")
+            throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
         if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop")
             throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
         this.#name = name;
@@ -66,6 +73,7 @@ export class Region {
         this.#views = views;
         this.#currentBehavior = currentBehavior;
         this.#boundary = boundaryBehavior;
+        this.#fullscreen = toFullscreenMode(fullscreen, "native");
     }
 
     // ───────── state ─────────
@@ -111,13 +119,32 @@ export class Region {
         return this.#adapter.visible;
     }
 
-    get canMute() { return this.#view?.canMute ?? false; }
+    get canMute() {
+        return this.#view?.canMute ?? false;
+    }
 
     get muted() {
         return this.#sound.muted;
     }                       // null si inconnu
     get volume() {
         return this.#sound.volume;
+    }
+
+    /** "native" | "host" | "off": the data-fullscreen of the region element wins over the option. */
+    get fullscreenMode() {
+        try {
+            return toFullscreenMode(this.#element?.dataset?.fullscreen, this.#fullscreen);
+        } catch {
+            return this.#fullscreen; // an invalid attribute is ignored
+        }
+    }
+
+    get time() {
+        return this.#clock.time;
+    }
+
+    get duration() {
+        return this.#clock.duration;
     }
 
     get canGoBack() {
@@ -250,7 +277,7 @@ export class Region {
         if (!this.#element || iframe.parentElement !== this.#element)
             throw new Error(`Region '${this.#name}': an adopted iframe must be a child of the region element`);
         const held = this.add(info);
-        const view = this.#views.adopt(iframe, held);
+        const view = this.#views.adopt(iframe, held, this.#viewOptions());
         this.#dropView();
         this.#journal.push({info: held, index: toIndex(index), params: freezeParams(params)});
         this.#view = view;
@@ -412,6 +439,10 @@ export class Region {
 
     // ───────── internals ─────────
 
+    #viewOptions() {
+        return {fullscreen: this.fullscreenMode === "native"};
+    }
+
     #need(key) {
         const info = this.#infos.get(key);
         if (!info) throw new Error(`No info found for key '${key}' in region '${this.#name}'`);
@@ -466,7 +497,7 @@ export class Region {
     }
 
     #render(info, index, autoplay) {
-        const view = this.#views.create(info);
+        const view = this.#views.create(info, this.#viewOptions());
         const previous = {view: this.#view, info: this.#viewInfo, off: this.#unsubscribe};
 
         // the new view is current BEFORE load(): a view that announces its item at once is then handled as expected
@@ -475,6 +506,7 @@ export class Region {
         this.#observed = index;
         this.#playerState = null;
         this.#sound = NO_SOUND;
+        this.#clock = NO_CLOCK;
         this.#unsubscribe = view.subscribe((event) => this.#onViewEvent(view, event));
         try {
             view.load(info, {autoplay, index});
@@ -512,6 +544,7 @@ export class Region {
         this.#unsubscribe = null;
         this.#playerState = null;
         this.#sound = NO_SOUND;
+        this.#clock = NO_CLOCK;
         this.#adapter.clear();
         this.#retire(view, unsubscribe);
     }
@@ -537,6 +570,9 @@ export class Region {
                 volume: event.volume ?? this.#sound.volume
             };
             this.#events.emit("sound", {region: this, ...this.#sound});
+        } else if (event.type === "time") {
+            this.#clock = {time: event.time, duration: event.duration ?? this.#clock.duration};
+            this.#events.emit("time", {region: this, ...this.#clock});
         } else if (event.type === "error") {
             this.report(event.error);
         }

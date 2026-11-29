@@ -27,8 +27,11 @@ export class PanelBehavior {
         if (!view?.root || !info.isPlaylist) return this.#clear();
 
         const root = view.root;
-        const same = this.#drawn?.info === info && this.#drawn.root === root;
-        if (same && reason !== "meta") return this.#panel.setCurrent(index);
+        if (this.#drawn?.info === info && this.#drawn.root === root) {
+            if (reason !== "meta") return this.#panel.setCurrent(index);
+            return this.#panel.render({host: region.element, iframe: root, info, current: index,
+                togglePosition: view.togglePosition ?? undefined, onSelectItem: (i) => region.selectItem(i)});
+        }
 
         // the panel is anchored to an iframe: another info / iframe, or new titles, draw it again
         this.#panel.clear();

@@ -44,10 +44,19 @@ export class RegionCatalog {
         const known = this.#names.get(element);
         if (known && known !== name)
             throw new Error(`Element <${element.localName}${element.id ? `#${element.id}` : ""}> is already the region '${known}', it cannot also be '${name}'`);
+
         const region = this.get(name);
         if (region.element !== element) {
+            const previous = region.element;
+            if (previous) this.#names.delete(previous);
+
             this.#names.set(element, name);
-            region.attach(element);
+            try {
+                region.attach(element);
+            } catch (error) {
+                this.#names.delete(element);
+                throw error;
+            }
         }
         return region;
     }
@@ -64,5 +73,6 @@ export class RegionCatalog {
     dispose() {
         this.#regions.forEach((region) => region.dispose());
         this.#regions.clear();
+        this.#names = new WeakMap();
     }
 }

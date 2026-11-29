@@ -1,3 +1,4 @@
+import {restrictIframeFullscreen} from "../../utils/fullscreen.js";
 import {MediaView} from "../../views/MediaView.js";
 import {VideoListInfo} from "../../models/VideoListInfo.js";
 import {OkruIframeBridge, OkruBridgeEvent} from "./OkruIframeBridge.js";
@@ -22,15 +23,19 @@ export class OkruView extends MediaView {
      * @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
      * @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
      */
-    constructor({urlBuilder, createIframe = null, iframe = null}) {
+    constructor({ urlBuilder, createIframe = null, iframe = null, fullscreen = true }) {
         super();
         this.#urlBuilder = urlBuilder;
         this.#createIframe = createIframe;
-        if (iframe) this.#attach(iframe, false);
+        if (iframe) {
+            // a removed permission only applies at the next navigation of the iframe
+            if (!fullscreen && restrictIframeFullscreen(iframe)) iframe.src = iframe.src;
+            this.#attach(iframe, false);
+        }
     }
 
     get canMute() {
-        return this.#urlBuilder.supportsMute;
+        return false;
     }
 
     load(info, {autoplay = false, index = 0} = {}) {
@@ -102,6 +107,7 @@ export class OkruView extends MediaView {
         this.#bridge.subscribe((e) => this.#onBridgeEvent(e), {
             types: [OkruBridgeEvent.VideoPlay, OkruBridgeEvent.VideoPause, OkruBridgeEvent.VideoEnded,
                 OkruBridgeEvent.MuteChange, OkruBridgeEvent.VolumeChange,
+                OkruBridgeEvent.TimeUpdate,
                 OkruBridgeEvent.Error]
         });
         this.#bridge.connect();
@@ -120,6 +126,8 @@ export class OkruView extends MediaView {
             case OkruBridgeEvent.VolumeChange:
             case OkruBridgeEvent.MuteChange:
                 return this.emit({ type: "sound", muted: e.muted, volume: e.volume });
+            case OkruBridgeEvent.TimeUpdate:
+                return this.emit({ type: "time", time: e.time, duration: e.duration });
             case OkruBridgeEvent.Error:
                 return this.emit({type: "error", error: new Error(e.message ?? "Ok.ru player error")});
         }

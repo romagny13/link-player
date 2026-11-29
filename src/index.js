@@ -13,6 +13,7 @@ export { InfoParser } from "./providers/InfoParser.js";
 export { IframeFactory } from "./providers/IframeFactory.js";
 export { YouTubeProvider } from "./providers/youtube/YouTubeProvider.js";
 export { OkruProvider } from "./providers/okru/OkruProvider.js";
+export { FullscreenBehavior } from "./behaviors/FullscreenBehavior.js";
 
 // ── YouTube metadata (your own resolver can reuse them) ──
 export { YouTubeMetaResolver } from "./providers/youtube/YouTubeMetaResolver.js";
@@ -59,3 +60,4 @@ export { TooltipRenderer } from "./ui/tooltip/TooltipRenderer.js";
 export { Emitter } from "./utils/Emitter.js";
 export { MemoryStore, JsonStore, defaultStore } from "./utils/storage.js";
 export { AUTOPLAY_MODES, FORMATS, SOURCE_KINDS } from "./utils/helpers.js";
+export { FULLSCREEN_MODES, toFullscreenMode } from "./utils/fullscreen.js";

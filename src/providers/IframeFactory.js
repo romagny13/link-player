@@ -1,4 +1,5 @@
 import {makeIframe} from "../utils/dom.js";
+import {stripFullscreenFromAllow} from "../utils/fullscreen.js";
 
 /**
  * ROLE: create an iframe with the usual attributes of a provider (shortcuts per provider).
@@ -30,7 +31,13 @@ export class IframeFactory {
     }
 
     /** @param {string} name  a preset ("youtube", "okru"...), or any name: then only `overrides` apply. */
-    create(name, src, overrides = {}) {
-        return makeIframe({allowFullscreen: true, ...this.#presets.get(name), ...overrides, src});
+    /** @param {boolean} [overrides.fullscreen=true] false: no allowfullscreen, no "fullscreen" in allow. */
+    create(name, src, { fullscreen = true, ...overrides } = {}) {
+        const options = { allowFullscreen: true, ...this.#presets.get(name), ...overrides, src };
+        if (!fullscreen) {
+            options.allowFullscreen = false;
+            if (options.allow) options.allow = stripFullscreenFromAllow(options.allow);
+        }
+        return makeIframe(options);
     }
 }

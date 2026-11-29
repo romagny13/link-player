@@ -1,8 +1,9 @@
 import {resolveScope} from "./utils/dom.js";
-import {AUTOPLAY_MODES, isTouch, describe} from "./utils/helpers.js";
+import {AUTOPLAY_MODES, isTouch, describe, uniqueId} from "./utils/helpers.js";
 import {Emitter} from "./utils/Emitter.js";
 import {isClaimed} from "./utils/ownership.js";
 import {defaultStore, MemoryStore} from "./utils/storage.js";
+import {toFullscreenMode} from "./utils/fullscreen.js";
 import {RegionHost} from "./page/RegionHost.js";
 import {RegionCatalog} from "./core/RegionCatalog.js";
 import {CommandBinder} from "./page/CommandBinder.js";
@@ -16,6 +17,7 @@ import {PanelBehavior} from "./behaviors/PanelBehavior.js";
 import {MetaBehavior} from "./behaviors/MetaBehavior.js";
 import {ActiveLinkBehavior} from "./behaviors/ActiveLinkBehavior.js";
 import {PersistenceBehavior} from "./behaviors/PersistenceBehavior.js";
+import {FullscreenBehavior} from "./behaviors/FullscreenBehavior.js";
 import {ProviderRegistry} from "./providers/ProviderRegistry.js";
 import {YouTubeProvider} from "./providers/youtube/YouTubeProvider.js";
 import {OkruProvider} from "./providers/okru/OkruProvider.js";
@@ -74,6 +76,7 @@ export class LinkPlayer {
                     tooltip = true,
                     currentBehavior = "toggle",
                     boundaryBehavior = "stop",
+                    fullscreen = "native",
                     scanEmbeds = true,
                     activeClass = "is-active",
                     activeWhenPlaying = false,
@@ -129,7 +132,7 @@ export class LinkPlayer {
             })
         });
 
-        this.#regionOptions = {currentBehavior, boundaryBehavior};
+        this.#regionOptions = { currentBehavior, boundaryBehavior, fullscreen: toFullscreenMode(fullscreen, "native") };
         this.#panelOptions = {panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer};
 
         this.on("change", onChange);
@@ -243,6 +246,7 @@ export class LinkPlayer {
         region.use(new FormatBehavior())
             .use(new MetaBehavior({ meta: this.#meta }))
             .use(new MuteBehavior())
+            .use(new FullscreenBehavior())
             .use(new PanelBehavior({ panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails) }))
             .use(this.#persistence); // one instance, shared: it keeps one subscription per region
 
@@ -312,7 +316,7 @@ export class LinkPlayer {
         if (!host) throw new Error(`No parent element for ${describe(frame)} (detached from the DOM?)`);
 
         // the parent of the iframe is its region element: it is named after its id / data-region
-        const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id || `host:${crypto.randomUUID()}`);
+        const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id || `host:${uniqueId()}`);
         const region = this.#catalog.bind(name, host);
         region.adopt(frame, provider.getInfoFromFrame(frame));
     }

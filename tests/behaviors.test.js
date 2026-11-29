@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import {afterEach, describe, expect, it, vi} from "vitest";
+import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
+import {canFullscreen, enterFullscreen, fullscreenElement, leaveFullscreen} from "../src/utils/fullscreen.js";
 
 import {FormatBehavior} from "../src/behaviors/FormatBehavior.js";
 import {MuteBehavior} from "../src/behaviors/MuteBehavior.js";
@@ -8,6 +9,14 @@ import {PanelBehavior} from "../src/behaviors/PanelBehavior.js";
 import {PersistenceBehavior} from "../src/behaviors/PersistenceBehavior.js";
 import {ActiveLinkBehavior} from "../src/behaviors/ActiveLinkBehavior.js";
 import {MemoryStore} from "../src/utils/storage.js";
+import {FullscreenBehavior} from "../src/behaviors/FullscreenBehavior.js";
+
+vi.mock("../src/utils/fullscreen.js", () => ({
+    canFullscreen: vi.fn(),
+    enterFullscreen: vi.fn(),
+    leaveFullscreen: vi.fn(),
+    fullscreenElement: vi.fn(),
+}));
 
 afterEach(() => {
     document.body.innerHTML = "";
@@ -717,3 +726,279 @@ describe("PanelBehavior", () => {
         expect(region.hookCount()).toBe(0);
     });
 });
+
+/* ------------------------------------------------------------------ */
+/* FullscreenBehavior                                                 */
+/* ------------------------------------------------------------------ */
+
+describe('FullscreenBehavior',()=>{
+    const flush = () => new Promise((resolve) => setTimeout(resolve));
+
+    /** Région factice : seulement ce que le behavior lit (element, fullscreenMode, afterNavigate). */
+    function setup({mode = "host", fullscreenPosition, labels} = {}) {
+        const host = document.createElement("div");
+        const iframe = document.createElement("iframe");
+        host.append(iframe);
+        document.body.append(host);
+
+        let hook = null;
+        const region = {
+            element: host,
+            fullscreenMode: mode,
+            afterNavigate: vi.fn((fn) => {
+                hook = fn;
+                return () => { hook = null; };
+            }),
+        };
+        const behavior = new FullscreenBehavior({labels});
+        behavior.attach(region);
+
+        const fire = (ctx = {}) => hook?.({view: {root: iframe, fullscreenPosition}, reason: "navigate", ...ctx});
+        const button = () => host.querySelector(".lp-fullscreen-button");
+        return {host, region, behavior, fire, button};
+    }
+
+    beforeEach(() => {
+        document.body.innerHTML = "";
+        fullscreenElement.mockReset().mockReturnValue(null);
+        canFullscreen.mockReset().mockReturnValue(true);
+        enterFullscreen.mockReset().mockResolvedValue(undefined);
+        leaveFullscreen.mockReset().mockResolvedValue(undefined);
+    });
+
+    afterEach(() => vi.restoreAllMocks());
+
+    describe("présence du bouton", () => {
+        it("ajoute un bouton accessible en mode host", () => {
+            const {fire, button} = setup();
+            fire();
+            const b = button();
+            expect(b).not.toBeNull();
+            expect(b.type).toBe("button");
+            expect(b.getAttribute("aria-label")).toBe("Fullscreen");
+            expect(b.title).toBe("Fullscreen");
+            expect(b.getAttribute("aria-pressed")).toBe("false");
+        });
+
+        it.each(["native", "off"])("n'ajoute rien en mode %s", (mode) => {
+            const {fire, button} = setup({mode});
+            fire();
+            expect(button()).toBeNull();
+        });
+
+        it("n'ajoute rien sans view.root", () => {
+            const {fire, button} = setup();
+            fire({view: null});
+            expect(button()).toBeNull();
+        });
+
+        it("ne duplique pas le bouton aux navigations suivantes", () => {
+            const {host, fire} = setup();
+            fire();
+            fire();
+            expect(host.querySelectorAll(".lp-fullscreen-button")).toHaveLength(1);
+        });
+
+        it("retire le bouton sur la raison detach", () => {
+            const {fire, button} = setup();
+            fire();
+            fire({reason: "detach"});
+            expect(button()).toBeNull();
+        });
+
+        it("retire le bouton quand le mode passe à off", () => {
+            const {region, fire, button} = setup();
+            fire();
+            region.fullscreenMode = "off";
+            fire();
+            expect(button()).toBeNull();
+        });
+
+        it("suit un changement d'élément de la région", () => {
+            const {region, fire, host} = setup();
+            fire();
+            const other = document.createElement("div");
+            document.body.append(other);
+            region.element = other;
+            fire();
+            expect(host.querySelector(".lp-fullscreen-button")).toBeNull();
+            expect(other.querySelector(".lp-fullscreen-button")).not.toBeNull();
+        });
+    });
+
+    describe("position et libellés", () => {
+        it("bottom-right par défaut, sinon la position de la view", () => {
+            const a = setup();
+            a.fire();
+            expect(a.button().dataset.position).toBe("bottom-right");
+
+            document.body.innerHTML = "";
+            const b = setup({fullscreenPosition: "middle-right"});
+            b.fire();
+            expect(b.button().dataset.position).toBe("middle-right");
+        });
+
+        it("accepte des libellés personnalisés", () => {
+            const {fire, button} = setup({labels: {enter: "Plein écran", exit: "Quitter"}});
+            fire();
+            expect(button().title).toBe("Plein écran");
+            button().click();
+            expect(button().title).toBe("Plein écran"); // fullscreen natif demandé, pas encore actif
+        });
+
+        it("pose data-lp-positioned si l'hôte est static, et le retire à dispose", () => {
+            const {host, behavior, fire} = setup();
+            vi.spyOn(window, "getComputedStyle").mockReturnValue({position: "static"});
+            fire();
+            expect(host.hasAttribute("data-lp-positioned")).toBe(true);
+            behavior.dispose();
+            expect(host.hasAttribute("data-lp-positioned")).toBe(false);
+        });
+
+        it("ne touche pas à un hôte déjà positionné", () => {
+            const {host, fire} = setup();
+            vi.spyOn(window, "getComputedStyle").mockReturnValue({position: "relative"});
+            fire();
+            expect(host.hasAttribute("data-lp-positioned")).toBe(false);
+        });
+    });
+
+    describe("plein écran natif", () => {
+        it("un clic demande le plein écran de l'élément de la région", () => {
+            const {host, fire, button} = setup();
+            fire();
+            button().click();
+            expect(enterFullscreen).toHaveBeenCalledWith(host);
+            expect(host.hasAttribute("data-lp-fullscreen")).toBe(false); // attend fullscreenchange
+        });
+
+        it("fullscreenchange pose data-lp-fullscreen=native et met le bouton à jour", () => {
+            const {host, fire, button} = setup();
+            fire();
+            fullscreenElement.mockReturnValue(host);
+            document.dispatchEvent(new Event("fullscreenchange"));
+            expect(host.getAttribute("data-lp-fullscreen")).toBe("native");
+            expect(button().getAttribute("aria-pressed")).toBe("true");
+            expect(button().title).toBe("Exit fullscreen");
+        });
+
+        it("le préfixe webkit est écouté aussi", () => {
+            const {host, fire} = setup();
+            fire();
+            fullscreenElement.mockReturnValue(host);
+            document.dispatchEvent(new Event("webkitfullscreenchange"));
+            expect(host.getAttribute("data-lp-fullscreen")).toBe("native");
+        });
+
+        it("sortie du navigateur (Escape...) : l'attribut disparaît", () => {
+            const {host, fire, button} = setup();
+            fire();
+            fullscreenElement.mockReturnValue(host);
+            document.dispatchEvent(new Event("fullscreenchange"));
+            fullscreenElement.mockReturnValue(null);
+            document.dispatchEvent(new Event("fullscreenchange"));
+            expect(host.hasAttribute("data-lp-fullscreen")).toBe(false);
+            expect(button().getAttribute("aria-pressed")).toBe("false");
+        });
+
+        it("un clic en plein écran natif le quitte", () => {
+            const {host, fire, button} = setup();
+            fire();
+            fullscreenElement.mockReturnValue(host);
+            document.dispatchEvent(new Event("fullscreenchange"));
+            button().click();
+            expect(leaveFullscreen).toHaveBeenCalledTimes(1);
+            expect(enterFullscreen).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("repli CSS", () => {
+        it("canFullscreen=false : plein écran CSS directement", () => {
+            canFullscreen.mockReturnValue(false);
+            const {host, fire, button} = setup();
+            fire();
+            button().click();
+            expect(enterFullscreen).not.toHaveBeenCalled();
+            expect(host.getAttribute("data-lp-fullscreen")).toBe("css");
+            expect(button().getAttribute("aria-pressed")).toBe("true");
+            expect(button().title).toBe("Exit fullscreen");
+        });
+
+        it("le navigateur refuse (promesse rejetée) : repli CSS", async () => {
+            enterFullscreen.mockRejectedValue(new Error("refused"));
+            const {host, fire, button} = setup();
+            fire();
+            button().click();
+            await flush();
+            expect(host.getAttribute("data-lp-fullscreen")).toBe("css");
+        });
+
+        it("un second clic quitte le mode CSS", () => {
+            canFullscreen.mockReturnValue(false);
+            const {host, fire, button} = setup();
+            fire();
+            button().click();
+            button().click();
+            expect(host.hasAttribute("data-lp-fullscreen")).toBe(false);
+            expect(button().getAttribute("aria-pressed")).toBe("false");
+        });
+
+        it("Escape quitte le mode CSS, puis n'est plus écouté", () => {
+            canFullscreen.mockReturnValue(false);
+            const {host, fire, button} = setup();
+            fire();
+            button().click();
+            document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}));
+            expect(host.hasAttribute("data-lp-fullscreen")).toBe(false);
+
+            const remove = vi.spyOn(host, "removeAttribute");
+            document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape"}));
+            expect(remove).not.toHaveBeenCalled();
+        });
+
+        it("une autre touche ne quitte pas le mode CSS", () => {
+            canFullscreen.mockReturnValue(false);
+            const {host, fire, button} = setup();
+            fire();
+            button().click();
+            document.dispatchEvent(new KeyboardEvent("keydown", {key: "a"}));
+            expect(host.getAttribute("data-lp-fullscreen")).toBe("css");
+        });
+    });
+
+    describe("dispose et nettoyage", () => {
+        it("dispose retire le bouton, l'attribut et se désabonne", () => {
+            canFullscreen.mockReturnValue(false);
+            const {host, behavior, fire, button} = setup();
+            fire();
+            button().click(); // mode CSS actif
+            behavior.dispose();
+            expect(button()).toBeNull();
+            expect(host.hasAttribute("data-lp-fullscreen")).toBe(false);
+
+            // plus aucun écouteur : ces événements ne doivent rien faire
+            fullscreenElement.mockReturnValue(host);
+            document.dispatchEvent(new Event("fullscreenchange"));
+            expect(host.hasAttribute("data-lp-fullscreen")).toBe(false);
+        });
+
+        it("dispose se désabonne du hook de navigation", () => {
+            const {behavior, fire, button} = setup();
+            fire();
+            behavior.dispose();
+            fire(); // le hook est retiré (fire n'a plus de cible)
+            expect(button()).toBeNull();
+        });
+
+        it("quitter l'hôte en fullscreen natif appelle leaveFullscreen au retrait", () => {
+            const {host, fire, region} = setup();
+            fire();
+            fullscreenElement.mockReturnValue(host);
+            document.dispatchEvent(new Event("fullscreenchange"));
+            region.fullscreenMode = "off";
+            fire();
+            expect(leaveFullscreen).toHaveBeenCalledTimes(1);
+            expect(host.hasAttribute("data-lp-fullscreen")).toBe(false);
+        });
+    });
+})

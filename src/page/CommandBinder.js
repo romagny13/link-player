@@ -12,7 +12,6 @@ export class CommandBinder {
     bind(element, region, key, {autoplay = false, index, params} = {}) {
         if (this.#bindings.has(element) || !claim(element, this)) return false;
 
-        if (!claim(element, this)) return false;
         const onClick = (event) => {
             event.preventDefault();
             region.activate(key, {autoplay, index, params});

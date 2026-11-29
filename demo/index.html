@@ -88,7 +88,7 @@
         /* Format: data-lp-format is set on the container by FormatBehavior */
         .player-zone[data-lp-format="portrait"] {
             width: min(100%, 360px, 45vh); /* 45vh = 9/16 of 80vh: the player never exceeds 80% of the screen height */
-            margin-inline: auto;           /* centered; remove this line to align left */
+            margin-inline: auto; /* centered; remove this line to align left */
         }
 
         .player-zone[data-lp-format="square"] {
@@ -96,8 +96,32 @@
             margin-inline: auto;
         }
 
-        .player-zone[data-lp-format="portrait"] iframe { aspect-ratio: 9 / 16; }
-        .player-zone[data-lp-format="square"] iframe { aspect-ratio: 1; }
+        .player-zone[data-lp-format="portrait"] iframe {
+            aspect-ratio: 9 / 16;
+        }
+
+        .player-zone[data-lp-format="square"] iframe {
+            aspect-ratio: 1;
+        }
+
+        /* Fullscreen section: the region element must fill the screen and the panel must stay readable */
+        .player-zone:fullscreen,
+        .player-zone[data-lp-fullscreen] {
+            background: #000;
+            color: #fff;
+        }
+
+        .player-zone:fullscreen iframe,
+        .player-zone[data-lp-fullscreen] iframe {
+            width: 100%;
+            height: 100%;
+            aspect-ratio: auto;
+        }
+
+        #fs-zones output {
+            display: block;
+            margin: .5rem 0;
+        }
     </style>
 </head>
 <body>
@@ -110,7 +134,8 @@
         the log (at the bottom) receives the <code>change</code> / <code>state</code> / <code>sound</code> /
         <code>error</code> events.
     </p>
-    <p>Serve it over HTTP(S) (e.g. <code>npx vite</code>), not <code>file://</code>. Adapt the import at the bottom of the page.
+    <p>Serve it over HTTP(S) (e.g. <code>npx vite</code>), not <code>file://</code>. Adapt the import at the bottom of
+        the page.
     </p>
     <nav>
         <a href="#sec-link">1 · Link only</a> |
@@ -122,6 +147,7 @@
         <a href="#sec-scope">7 · Global vs scoped</a> |
         <a href="#sec-behavior">8 · Buttons &amp; behaviors</a> |
         <a href="#sec-fmt">9 · Format &amp; mute</a> |
+        <a href="#sec-fs">10 · Fullscreen</a> |
         <a href="#sec-log">Log</a>
     </nav>
     <details>
@@ -198,7 +224,8 @@
                    href="https://www.youtube.com/watch?v=s11CNT_hQTg&list=PLYALQE76y6LQ">Playlist, 1st video</a></li>
             <li>With playlistId and a videoId that is not the 1st video:
                 <a data-link data-key="yt-pl-other" data-target="player-link"
-                   href="https://www.youtube.com/watch?v=C_dEl2cMCEA&list=PLYALQE76y6LQ">Playlist, starting on the 2nd</a>
+                   href="https://www.youtube.com/watch?v=C_dEl2cMCEA&list=PLYALQE76y6LQ">Playlist, starting on the
+                    2nd</a>
             </li>
             <li>With video info + extra:
                 <a data-link data-key="yt-pl-infos" data-target="player-link" data-channel="ReTime Clips"
@@ -358,13 +385,15 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
         <ul>
             <li><a data-link data-key="api-video" data-target="player-api"
                    data-title="Title declared on the link (fallback)"
-                   href="https://www.youtube.com/watch?v=69iUWLA0oVc">Single video (declared title, rest to complete)</a>
+                   href="https://www.youtube.com/watch?v=69iUWLA0oVc">Single video (declared title, rest to
+                complete)</a>
             </li>
             <li><a data-link data-key="api-list" data-target="player-api"
                    href="https://www.youtube.com/watch_videos?video_ids=z2sv_RsNwM4,-xiF9YIIUk4">List without titles</a>
             </li>
             <li><a data-link data-key="api-playlist" data-target="player-api"
-                   href="https://www.youtube.com/watch?v=s11CNT_hQTg&list=PLYALQE76y6LQ">Playlist without titles</a></li>
+                   href="https://www.youtube.com/watch?v=s11CNT_hQTg&list=PLYALQE76y6LQ">Playlist without titles</a>
+            </li>
         </ul>
         <div class="player-zone" id="player-api"></div>
         <div data-controls="player-api"></div>
@@ -437,7 +466,8 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
         <p>
             The global one (no <code>scope</code>): tooltip enabled, <code>"toggle"</code>. The scoped one
             (<code>#zone-scoped</code>):
-            <code>tooltip: false</code>, <code>"skip"</code>. An element that is already handled (<code>data-lp</code>) is
+            <code>tooltip: false</code>, <code>"skip"</code>. An element that is already handled (<code>data-lp</code>)
+            is
             ignored by the other one:
             <strong>scoped instances are created before the global one</strong>.
         </p>
@@ -474,7 +504,8 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
             <code>canGoPreviousItem</code>, <code>canGoNextItem</code>.
         </p>
         <ul>
-            <li><code>currentBehavior</code> (click on the link already shown): <code>"toggle"</code> hides / shows again,
+            <li><code>currentBehavior</code> (click on the link already shown): <code>"toggle"</code> hides / shows
+                again,
                 <code>"skip"</code> does nothing, <code>"playPause"</code> switches between play and pause.
             </li>
             <li><code>boundaryBehavior</code> (at the ends of <code>nextInfo()</code> / <code>previousInfo()</code>):
@@ -551,6 +582,46 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
         <div class="player-zone" id="player-fmt-init"></div>
         <div data-controls="player-fmt-init"></div>
         <div data-sound="player-fmt-init"></div>
+    </section>
+
+    <!-- ═════════════ 10. FULLSCREEN ═════════════ -->
+    <section id="sec-fs">
+        <h2>10 · Fullscreen: <code>"native"</code>, <code>"host"</code>, <code>"off"</code></h2>
+        <p>
+            Same two lists (YouTube, OK.ru) in three zones. Start a list, open the panel, then go fullscreen:
+            in <code>"host"</code> the whole region (iframe + panel + toggle) goes fullscreen; in
+            <code>"native"</code> only the iframe does (the panel disappears); in <code>"off"</code> there is no
+            fullscreen at all.
+        </p>
+        <ul>
+            <li><code>native</code>: <code>fullscreen</code> option (default): the button of the embed.</li>
+            <li><code>host</code>: <code>data-fullscreen="host"</code> on the region element (wins over the option):
+                our button, permission removed from the iframe.
+            </li>
+            <li><code>off</code>: <code>fullscreen: "off"</code> option: no button at all.</li>
+        </ul>
+        <p><small>Disable volume-booster style extensions when testing real fullscreen. The Escape key and the button
+            both exit.</small></p>
+        <div class="row" id="fs-zones"></div>
+
+        <template id="tpl-fs">
+            <h3 data-title></h3>
+            <p>
+                <a data-link data-show-on-init
+                   href="https://www.youtube.com/watch_videos?video_ids=s11CNT_hQTg,C_dEl2cMCEA,T4s1N0b6xd0"
+                   data-title="V (1983), YouTube list"
+                   data-videos='[{"title":"V: L’arrivée des Visiteurs"},{"title":"V: Diana propose son expérience"},{"title":"V: La Bataille Finale"}]'>YouTube
+                    list</a>
+                |
+                <a data-link
+                   href="https://ok.ru/video?video_ids=17192094206594,17222095800962,17659571866242"
+                   data-title="MacGyver, OK.ru list"
+                   data-videos='[{"title":"S03E02"},{"title":"S03E08"},{"title":"S03E15"}]'>OK.ru list</a>
+            </p>
+            <div class="player-zone"></div>
+            <div data-controls></div>
+            <output data-fs-status></output>
+        </template>
     </section>
 
     <!-- ═════════════ LOG ═════════════ -->
@@ -939,6 +1010,44 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
     const lpFmt = new LinkPlayer({scope: "sec-fmt", tooltip: false, ...base("9-fmt")});
     track(lpFmt, "player-fmt", "player-fmt-init");
     lpFmt.on("sound", (e) => log("9-fmt", "sound", `${e.region.name} · muted=${e.muted} · volume=${e.volume ?? "?"}`));
+
+    // ═══════════ 10. FULLSCREEN (one LinkPlayer per mode, created BEFORE the global one) ═══════════
+    const FS_MODES = [
+        {id: "native", via: "option", opts: {fullscreen: "native"}},
+        {id: "host", via: "data-fullscreen on the element", opts: {}},   // the attribute decides
+        {id: "off", via: "option", opts: {fullscreen: "off"}}
+    ];
+    const fsRegions = FS_MODES.map((m) => {
+        const zone = document.createElement("div");
+        zone.id = `zone-fs-${m.id}`;
+        zone.append($("#tpl-fs").content.cloneNode(true));
+        $("[data-title]", zone).textContent = `mode "${m.id}" (via ${m.via})`;
+        const target = $(".player-zone", zone);
+        target.id = `player-fs-${m.id}`;
+        if (m.id === "host") target.dataset.fullscreen = "host";
+        $("[data-controls]", zone).dataset.controls = target.id;
+        $("#fs-zones").append(zone);
+
+        const lp = new LinkPlayer({
+            scope: zone.id, defaultTarget: target.id, tooltip: false,
+            ...m.opts, ...base(`10-fs-${m.id}`)
+        });
+        const region = lp.getRegion(target.id);
+        track(lp, target.id);
+
+        // status line: effective mode, fullscreen state and playback time
+        const status = $("[data-fs-status]", zone);
+        const refresh = () => {
+            const fs = target.dataset.lpFullscreen || (document.fullscreenElement === target ? "native" : "no");
+            status.textContent = `fullscreenMode=${region.fullscreenMode} · fullscreen=${fs} · time=${fmt(region.time) || "—"}`
+                + ` / ${fmt(region.duration) || "—"}`;
+        };
+        region.on("time", refresh);
+        region.on("change", refresh);
+        document.addEventListener("fullscreenchange", refresh);
+        refresh();
+        return lp;
+    });
 
     // ═══════════ 7. SCOPED then GLOBAL (order matters) ═══════════
     const lpScoped = new LinkPlayer({
