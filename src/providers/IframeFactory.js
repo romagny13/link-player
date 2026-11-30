@@ -22,6 +22,13 @@ export class IframeFactory {
             width: "560", height: "315", title: "OK.ru video player",
             allow: "autoplay; fullscreen",
             referrerPolicy: "strict-origin-when-cross-origin"
+        },
+        tiktok: {
+            width: "325",
+            height: "578",
+            title: "TikTok video player",
+            allow: "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write",
+            referrerPolicy: "strict-origin-when-cross-origin"
         }
     });
 

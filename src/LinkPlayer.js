@@ -23,9 +23,11 @@ import {YouTubeProvider} from "./providers/youtube/YouTubeProvider.js";
 import {OkruProvider} from "./providers/okru/OkruProvider.js";
 import {YouTubeDataApi} from "./providers/youtube/YouTubeDataApi.js";
 import {YouTubeMetaResolver} from "./providers/youtube/YouTubeMetaResolver.js";
+import { TikTokMetaResolver } from "./providers/tiktok/TikTokMetaResolver.js"
 import {PanelRenderer} from "./ui/panel/PanelRenderer.js";
 import {Tooltip} from "./ui/tooltip/Tooltip.js";
 import {ThumbnailService} from "./ui/ThumbnailService.js";
+import {TikTokProvider} from "./providers/tiktok/TikTokProvider.js";
 
 let scopeCounter = 0;
 
@@ -79,6 +81,7 @@ export class LinkPlayer {
                     boundaryBehavior = "stop",
                     fullscreen = "native",
                     controls = true,
+                    related = true,
                     scanEmbeds = true,
                     activeClass = "is-active",
                     activeWhenPlaying = false,
@@ -88,6 +91,8 @@ export class LinkPlayer {
                     youtubeMetaRequired = undefined,
                     fallbackTitle = undefined,
                     okruEmbedBaseUrl = null,
+                    tiktokEmbedOptions = {},
+                    tiktokMeta = false,
                     store = null,
                     registry = null,
                     regionHost = null,
@@ -117,7 +122,8 @@ export class LinkPlayer {
         this.#persistence = new PersistenceBehavior({store: this.#store, enabled: useStorage});
         this.#registry = registry ?? new ProviderRegistry([
             new YouTubeProvider(),
-            new OkruProvider({embedBaseUrl: okruEmbedBaseUrl})
+            new OkruProvider({embedBaseUrl: okruEmbedBaseUrl}),
+            new TikTokProvider({embedOptions: tiktokEmbedOptions})
         ]);
         this.#views = new ViewFactory(this.#registry);
         this.#host = regionHost ?? new RegionHost();
@@ -132,7 +138,10 @@ export class LinkPlayer {
                 cache: this.#store,
                 fallbackTitle,
                 required: youtubeMetaRequired
-            })
+            }),
+            tiktok: tiktokMeta === true
+                ? new TikTokMetaResolver({ cache: this.#store })
+                : (tiktokMeta || null)
         });
 
         this.#regionOptions = {

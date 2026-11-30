@@ -415,8 +415,8 @@ describe("ViewFactory", () => {
         const view = factory.create({provider: "fake"});
 
         expect(registry.get).toHaveBeenCalledWith("fake");
-        expect(provider.createView).toHaveBeenCalledWith({"controls": true, "fullscreen": true});
-        expect(view).toEqual({provider: "fake", options: {"controls": true,"fullscreen": true}});
+        expect(provider.createView).toHaveBeenCalledWith({"controls": true, "fullscreen": true,"related": true});
+        expect(view).toEqual({provider: "fake", options: {"controls": true,"fullscreen": true,"related": true}});
     });
 
     it("adopt() asks the provider for a view that adopts the iframe", () => {
@@ -426,7 +426,7 @@ describe("ViewFactory", () => {
 
         const view = factory.adopt(iframe, {provider: "fake"});
 
-        expect(provider.createView).toHaveBeenCalledWith({"controls": true, "fullscreen": true, iframe});
+        expect(provider.createView).toHaveBeenCalledWith({"controls": true, "fullscreen": true, iframe,"related": true});
         expect(view.options.iframe).toBe(iframe);
     });
 

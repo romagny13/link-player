@@ -18,35 +18,38 @@ export class YouTubeView extends MediaView {
     #createIframe;
     #fullscreen;
     #controls;
+    #related;
     #bridge = null;
 
-    /**
-     * @param {YouTubeEmbedSrcBuilder} options.builder
-     * @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
-     * @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
-     * @param {boolean} fullscreen
-     * @param {boolean} controls
-     */
-    constructor({builder, createIframe = null, iframe = null, fullscreen = true, controls = true}) {
+    constructor({
+                    builder,
+                    createIframe = null,
+                    iframe = null,
+                    fullscreen = true,
+                    controls = true,
+                    related = true
+                }) {
         super();
         this.#builder = builder;
         this.#createIframe = createIframe;
         this.#fullscreen = fullscreen;
         this.#controls = controls;
+        this.#related = related;
         if (iframe) {
             this.#prepareAdopted(iframe);
             this.#attach(iframe, false);
         }
     }
 
-    get canMute() { return true; }
+    get canMute() {
+        return true;
+    }
 
     /** Reloaded once for everything that needs it (jsapi, origin, fs, controls, removed permission: it only applies at the next navigation). */
     #prepareAdopted(iframe) {
         const restricted = !this.#fullscreen && restrictIframeFullscreen(iframe);
-        const {src, changed} = this.#builder.prepareAdopted(iframe.src, {
-            fullscreen: this.#fullscreen,
-            controls: this.#controls
+        const { src, changed } = this.#builder.prepareAdopted(iframe.src, {
+            fullscreen: this.#fullscreen, controls: this.#controls, related: this.#related
         });
         if (changed || restricted) iframe.src = src;
     }
@@ -58,7 +61,12 @@ export class YouTubeView extends MediaView {
             if (index > 0) {
                 if (info instanceof VideoListInfo) this.#bridge.command(`${verb}Playlist`, [info.videoIds, index, 0]);
                 else if (info instanceof PlaylistInfo)
-                    this.#bridge.command(`${verb}Playlist`, [{list: info.playlistId, listType: "playlist", index, startSeconds: 0}]);
+                    this.#bridge.command(`${verb}Playlist`, [{
+                        list: info.playlistId,
+                        listType: "playlist",
+                        index,
+                        startSeconds: 0
+                    }]);
             }
             return;
         }
@@ -104,12 +112,25 @@ export class YouTubeView extends MediaView {
         if (autoplay) return this.playAt(index);
         if (info instanceof VideoListInfo) this.#bridge?.command("cuePlaylist", [info.videoIds, index, 0]);
         else if (info instanceof PlaylistInfo)
-            this.#bridge?.command("cuePlaylist", [{list: info.playlistId, listType: "playlist", index, startSeconds: 0}]);
+            this.#bridge?.command("cuePlaylist", [{
+                list: info.playlistId,
+                listType: "playlist",
+                index,
+                startSeconds: 0
+            }]);
     }
 
-    mute() { this.#bridge?.command("mute"); }
-    unmute() { this.#bridge?.command("unMute"); }
-    setVolume(volume) { this.#bridge?.command("setVolume", [Math.round(volume * 100)]); }
+    mute() {
+        this.#bridge?.command("mute");
+    }
+
+    unmute() {
+        this.#bridge?.command("unMute");
+    }
+
+    setVolume(volume) {
+        this.#bridge?.command("setVolume", [Math.round(volume * 100)]);
+    }
 
     command(name, args = null) {
         if (!this.#bridge) return false;
@@ -148,26 +169,35 @@ export class YouTubeView extends MediaView {
             case YouTubeBridgeEvent.VideoEnded:
                 return this.emit({type: "state", state: "ended"});
             case YouTubeBridgeEvent.VolumeChange:
-            case YouTubeBridgeEvent.MuteChange: return this.emit({
-                type: "sound",
-                muted: e.muted,
-                volume: e.volume == null ? null : e.volume / 100
-            });
+            case YouTubeBridgeEvent.MuteChange:
+                return this.emit({
+                    type: "sound",
+                    muted: e.muted,
+                    volume: e.volume == null ? null : e.volume / 100
+                });
             case YouTubeBridgeEvent.TimeUpdate:
-                return this.emit({ type: "time", time: e.time, duration: e.duration });
+                return this.emit({type: "time", time: e.time, duration: e.duration});
             case YouTubeBridgeEvent.Error:
                 return this.emit({type: "error", error: new Error(`YouTube player error ${e.code}`)});
         }
     }
 
     #src(info, {autoplay, index}) {
-        const view = {fullscreen: this.#fullscreen, controls: this.#controls};
+        const view = { fullscreen: this.#fullscreen, controls: this.#controls, related: this.#related };
         if (info instanceof VideoInfo)
-            return this.#builder.buildVideoSrc(info.videoId, {autoplay, startSeconds: info.startSeconds, mute: info.mute, ...view});
+            return this.#builder.buildVideoSrc(info.videoId, {
+                autoplay,
+                startSeconds: info.startSeconds,
+                mute: info.mute, ...view
+            });
         if (info instanceof VideoListInfo)
             return this.#builder.buildVideoListSrc(info.videoIds, {autoplay, index, mute: info.mute, ...view});
         if (info instanceof PlaylistInfo)
-            return this.#builder.buildPlaylistSrc(info.playlistId, {autoplay, videoId: info.videoId, mute: info.mute, ...view});
+            return this.#builder.buildPlaylistSrc(info.playlistId, {
+                autoplay,
+                videoId: info.videoId,
+                mute: info.mute, ...view
+            });
         throw new Error("Invalid operation: VideoInfo, VideoListInfo or PlaylistInfo expected.");
     }
 

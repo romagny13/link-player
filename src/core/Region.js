@@ -56,6 +56,7 @@ export class Region {
     #sound = NO_SOUND;
     #fullscreen;
     #controls;
+    #related;
     #clock = NO_CLOCK;
 
     /**
@@ -72,7 +73,8 @@ export class Region {
                     currentBehavior = "toggle",
                     boundaryBehavior = "stop",
                     fullscreen = "native",
-                    controls = true
+                    controls = true,
+                    related = true
                 }) {
         if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause")
             throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
@@ -85,6 +87,7 @@ export class Region {
         this.#boundary = boundaryBehavior;
         this.#fullscreen = toFullscreenMode(fullscreen, "native");
         this.#controls = controls !== false;
+        this.#related = related !== false;
     }
 
     // ───────── state ─────────
@@ -154,6 +157,12 @@ export class Region {
     get controlsEnabled() {
         const v = this.#element?.dataset?.controls;
         return v === undefined || v === "" ? this.#controls : toBoolean(v) || v === "";
+    }
+
+    /** The data-related of the region element wins over the option. */
+    get relatedEnabled() {
+        const v = this.#element?.dataset?.related;
+        return v === undefined || v === "" ? this.#related : toBoolean(v);
     }
 
     get time() {
@@ -468,7 +477,11 @@ export class Region {
     // ───────── internals ─────────
 
     #viewOptions() {
-        return {fullscreen: this.fullscreenMode === "native", controls: this.controlsEnabled};
+        return {
+            fullscreen: this.fullscreenMode === "native",
+            controls: this.controlsEnabled,
+            related: this.relatedEnabled
+        };
     }
 
     #need(key) {

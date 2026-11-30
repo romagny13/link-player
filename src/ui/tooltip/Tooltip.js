@@ -7,6 +7,7 @@ const TOOLTIP_CSS = `
     .lp-tip.lp-show{opacity:1;transform:none}
     .lp-tip[data-provider=youtube]{background:radial-gradient(circle at 50% 30%, #1c1111 0%, #0d0d0d 70%); --fa:#4d1414; --fb:#141414}
     .lp-tip[data-provider=okru]{background:radial-gradient(circle at 50% 30%, #1c1510 0%, #0d0d0d 70%); --fa:#5a3508; --fb:#181108}
+    .lp-tip[data-provider=tiktok]{background:radial-gradient(circle at 50% 30%, #0f1b1d 0%, #0d0d0d 70%); --fa:#0b3a40; --fb:#101010}
     
     .lp-tip img,.lp-tip-loader{display:block;width:100%;height:100%;object-fit:cover}
     .lp-tip img[hidden],.lp-tip-loader[hidden]{display:none}

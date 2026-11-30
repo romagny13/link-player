@@ -162,6 +162,8 @@
         <a href="#sec-fmt">9 · Format &amp; mute</a> |
         <a href="#sec-fs">10 · Fullscreen</a> |
         <a href="#sec-ctl">11 · Controls</a> |
+        <a href="#sec-tiktok">12 · TikTok</a>  |
+        <a href="#sec-rel">13 · Related</a> |
         <a href="#sec-log">Log</a>
     </nav>
     <details>
@@ -669,6 +671,82 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
             while <code>canMute</code> is false.</small></p>
     </section>
 
+    <!-- ═════════════ 12. TIKTOK ═════════════ -->
+    <section id="sec-tiktok">
+        <h2>12 · TikTok: 9/16 format (default), forced formats, playlist, adopted iframe</h2>
+        <p>
+            <code>portrait</code> format is detected by default. A TikTok can also be horizontal or square:
+            <code>data-format</code> forces it. The player renders the video inside the iframe without stretching it, so a
+            mismatched format produces black bars. Metadata (caption, author, thumbnail) comes from oEmbed
+            (<code>tiktokMeta: true</code>): if it does not load, check the console (CORS).
+        </p>
+
+        <h3>a. Single videos</h3>
+        <ul>
+            <li><a data-link data-key="tt-1" data-target="player-tt"
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7713199994311806241">Video 1 (minimal)</a></li>
+            <li><a data-link data-key="tt-2" data-target="player-tt" data-autoplay="click"
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7712415603180473639">Video 2, autoplay on click</a></li>
+            <li><a data-link data-key="tt-3" data-target="player-tt" data-autoplay="click" data-mute
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7712415298283998503">Video 3, muted autoplay</a></li>
+            <li><a data-link data-key="tt-title" data-target="player-tt" data-title="Declared title (overrides oEmbed)"
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7713199994311806241">Video 1, declared title</a></li>
+        </ul>
+
+        <h3>b. Forced format (same video)</h3>
+        <ul>
+            <li><a data-link data-key="tt-land" data-target="player-tt" data-format="landscape"
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7713199994311806241">Video 1 in 16/9</a></li>
+            <li><a data-link data-key="tt-square" data-target="player-tt" data-format="square"
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7713199994311806241">Video 1 in square</a></li>
+        </ul>
+
+        <h3>c. Emulated playlist (<code>video_ids</code> + <code>labels</code>)</h3>
+        <ul>
+            <li><a data-link data-key="tt-list" data-target="player-tt" data-autoplay="click"
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7713199994311806241?video_ids=7713199994311806241,7712415603180473639,7712415298283998503&labels=Video%201,Video%202,Video%203">Playlist of 3 videos</a></li>
+        </ul>
+
+        <div class="player-zone" id="player-tt"></div>
+        <div data-controls="player-tt"></div>
+        <div data-sound="player-tt"></div>
+        <div data-info="player-tt"></div>
+
+        <h3>d. Existing iframe adopted (<code>player/v1/ID</code>)</h3>
+        <div class="player-zone" id="adopt-tt-video">
+            <iframe src="https://www.tiktok.com/player/v1/7712415603180473639" title="Adopted TikTok video"
+                    allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>
+        </div>
+        <div data-controls="adopt-tt-video"></div>
+        <div data-info="adopt-tt-video"></div>
+    </section>
+
+    <!-- ═════════════ 13. RELATED ═════════════ -->
+
+    <section id="sec-rel">
+        <h2>13 · Related videos: <code>related</code> / <code>data-related</code></h2>
+        <p>
+            <code>related: false</code> (option) or <code>data-related="false"</code> (on the region, takes priority)
+            tells the player to limit end-of-playback suggestions. YouTube: <code>rel=0</code>, suggestions
+            limited to the same channel. TikTok: <code>rel=0</code>. OK.ru: no effect.
+            Play each video through to the end (<code>seek</code> near the end) to compare.
+        </p>
+        <div class="row">
+            <div>
+                <h3>YouTube · data-related="false"</h3>
+                <a data-link data-key="rel-yt" data-target="player-rel-yt" data-show-on-init data-start="40m"
+                   href="https://www.youtube.com/watch?v=69iUWLA0oVc">Maldives</a>
+                <div class="player-zone" id="player-rel-yt" data-related="false"></div>
+            </div>
+            <div>
+                <h3>TikTok · data-related="false"</h3>
+                <a data-link data-key="rel-tt" data-target="player-rel-tt" data-show-on-init
+                   href="https://www.tiktok.com/@beepbeep_tv/video/7713199994311806241">Video 1</a>
+                <div class="player-zone" id="player-rel-tt" data-related="false"></div>
+            </div>
+        </div>
+    </section>
+
     <!-- ═════════════ LOG ═════════════ -->
     <section id="sec-log">
         <h2>Event log</h2>
@@ -1156,6 +1234,20 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
     track(lpCtl, "player-ctl-yt", "player-ctl-ok");
     lpCtl.on("sound", (e) => log("11-ctl", "sound", `${e.region.name} · muted=${e.muted} · volume=${e.volume ?? "?"}`));
 
+    // ═══════════ 12. TIKTOK ═══════════
+    const lpTikTok = new LinkPlayer({
+        scope: "sec-tiktok", tooltip: true,
+        tiktokMeta: true,
+        tiktokEmbedOptions: {musicInfo: false, description: false},
+        ...base("12-tiktok")
+    });
+    track(lpTikTok, "player-tt", "adopt-tt-video");
+    lpTikTok.on("sound", (e) => log("12-tiktok", "sound", `${e.region.name} · muted=${e.muted}`));
+
+    // ═══════════ 13. RELATED ═══════════
+    const lpRel = new LinkPlayer({ scope: "sec-rel", tooltip: false, ...base("13-rel") });
+    track(lpRel, "player-rel-yt", "player-rel-tt");
+
     // ═══════════ 7. SCOPED then GLOBAL (order matters) ═══════════
     const lpScoped = new LinkPlayer({
         scope: "zone-scoped",
@@ -1215,7 +1307,7 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
     };
 
     // to test from the console
-    window.lps = {lpLink, lpDefs, lpAdopt, lpApi, lpDyn, lpCode, lpBehaviors, lpFmt, lpScoped, lpGlobal};
+    window.lps = {lpLink, lpDefs, lpAdopt, lpApi, lpDyn, lpCode, lpBehaviors, lpFmt, lpTikTok, lpScoped, lpGlobal};
 </script>
 </body>
 </html>

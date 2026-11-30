@@ -5,9 +5,24 @@ tiktok provider
 
 supprimer la facade ?
 
-changer le functionnement du toggle panel button, on peut afficher / masquer le panel avec le button, le button apparait quand la souris est au dessus du player. (note : on conserve le button croix du panel tout de meme pour fermer celui-ci)
-voir taille min du panel avec les nouveaux styles inspires de youtube. voir egalement si les widths sont saved dans le storage, car je me demande si on a pas a chaque fois la taille min en rechargeant une page.
+embedOptions
 
+C'est un objet de booleans où chaque clé camelCase devient un paramètre d'URL du player (1 ou 0). Une clé absente laisse le défaut de TikTok, sauf rel qui vaut false par défaut ici. Côté LinkPlayer, l'option s'appelle tiktokEmbedOptions.
+
+Option	Paramètre	Effet
+controls	controls	barre de contrôles
+progressBar	progress_bar	barre de progression
+playButton	play_button	bouton lecture
+volumeControl	volume_control	contrôle du son
+fullscreenButton	fullscreen_button	bouton plein écran
+timestamp	timestamp	temps affiché
+musicInfo	music_info	nom de la musique
+description	description	légende de la vidéo
+rel	rel	vidéos suggérées à la fin
+nativeContextMenu	native_context_menu	menu clic droit natif
+closedCaption	closed_caption	sous-titres
+
+new LinkPlayer({ tiktokEmbedOptions: { musicInfo: false, description: false, timestamp: false } });
 
 ---------region host---------
 sert à decouvrir les regions elements dom

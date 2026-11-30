@@ -631,6 +631,7 @@
 		#sound = NO_SOUND;
 		#fullscreen;
 		#controls;
+		#related;
 		#clock = NO_CLOCK;
 		/**
 		* @param {object} options
@@ -639,7 +640,7 @@
 		* @param {"toggle"|"skip"|"playPause"} [options.currentBehavior] What activate() does on the info already shown.
 		* @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
 		*/
-		constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true }) {
+		constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, related = true }) {
 			if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause") throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
 			if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop") throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
 			this.#name = name;
@@ -649,6 +650,7 @@
 			this.#boundary = boundaryBehavior;
 			this.#fullscreen = toFullscreenMode(fullscreen, "native");
 			this.#controls = controls !== false;
+			this.#related = related !== false;
 		}
 		get name() {
 			return this.#name;
@@ -702,6 +704,11 @@
 		get controlsEnabled() {
 			const v = this.#element?.dataset?.controls;
 			return v === void 0 || v === "" ? this.#controls : toBoolean(v) || v === "";
+		}
+		/** The data-related of the region element wins over the option. */
+		get relatedEnabled() {
+			const v = this.#element?.dataset?.related;
+			return v === void 0 || v === "" ? this.#related : toBoolean(v);
 		}
 		get time() {
 			return this.#clock.time;
@@ -982,7 +989,8 @@
 		#viewOptions() {
 			return {
 				fullscreen: this.fullscreenMode === "native",
-				controls: this.controlsEnabled
+				controls: this.controlsEnabled,
+				related: this.relatedEnabled
 			};
 		}
 		#need(key) {
@@ -1164,17 +1172,19 @@
 		constructor(registry) {
 			this.#registry = registry;
 		}
-		create(info, { fullscreen = true, controls = true } = {}) {
+		create(info, { fullscreen = true, controls = true, related = true } = {}) {
 			return this.#registry.get(info.provider).createView({
 				fullscreen,
-				controls
+				controls,
+				related
 			});
 		}
-		adopt(iframe, info, { fullscreen = true, controls = true } = {}) {
+		adopt(iframe, info, { fullscreen = true, controls = true, related = true } = {}) {
 			return this.#registry.get(info.provider).createView({
 				iframe,
 				fullscreen,
-				controls
+				controls,
+				related
 			});
 		}
 	};
@@ -1380,13 +1390,15 @@
 	* It knows nothing about regions or the DOM. It mutates the info (metaMerge) and says whether something changed.
 	*/
 	var MetaService = class {
-		#youtube;
+		#resolvers;
 		#scope;
 		#resolved = /* @__PURE__ */ new WeakSet();
-		/** @param {"playlists"|"all"} scope  "playlists": single videos are not looked up unless forced. */
-		constructor({ youtube, scope = "playlists" }) {
-			if (scope !== "playlists" && scope !== "all") throw new TypeError(`Invalid youtubeMetaScope '${scope}': expected "playlists" or "all".`);
-			this.#youtube = youtube;
+		constructor({ youtube = null, tiktok = null, scope = "playlists" }) {
+			if (scope !== "playlists" && scope !== "all") throw new TypeError();
+			this.#resolvers = {
+				youtube,
+				tiktok
+			};
 			this.#scope = scope;
 		}
 		/** First time for an info only (unless `force`). @returns {Promise<boolean>} true when the info changed. */
@@ -1396,9 +1408,10 @@
 			return this.#enrich(info, force);
 		}
 		async #enrich(info, force) {
-			if (info.provider !== "youtube") return false;
-			if (!info.isPlaylist && !force && this.#scope !== "all") return false;
-			const items = await this.#youtube.resolve(info, { force });
+			const resolver = this.#resolvers[info.provider];
+			if (!resolver) return false;
+			if (info.provider === "youtube" && !info.isPlaylist && !force && this.#scope !== "all") return false;
+			const items = await resolver.resolve(info, { force });
 			if (!items?.length) return false;
 			if (info.isPlaylist) {
 				applyItems(info, items);
@@ -2505,36 +2518,39 @@
 		get origin() {
 			return this.#origin;
 		}
-		buildVideoSrc(videoId, { autoplay, startSeconds, mute, fullscreen, controls } = {}) {
+		buildVideoSrc(videoId, { autoplay, startSeconds, mute, fullscreen, controls, related } = {}) {
 			if (!videoId) throw new TypeError("buildVideoSrc(): videoId is required");
 			const q = this.#params({
 				autoplay,
 				startSeconds,
 				mute,
 				fullscreen,
-				controls
+				controls,
+				related
 			});
 			return this.#url(encodeURIComponent(videoId), q);
 		}
-		buildVideoListSrc(videoIds, { autoplay, index, startSeconds, mute, fullscreen, controls } = {}) {
+		buildVideoListSrc(videoIds, { autoplay, index, startSeconds, mute, fullscreen, controls, related } = {}) {
 			if (!Array.isArray(videoIds) || !videoIds.length) throw new TypeError("buildVideoListSrc(): a non-empty array is required");
 			const q = this.#params({
 				autoplay,
 				startSeconds,
 				mute,
 				fullscreen,
-				controls
+				controls,
+				related
 			});
 			q.set("playlist", videoIds.join(","));
 			return this.#url(encodeURIComponent(videoIds[0]), q);
 		}
-		buildPlaylistSrc(playlistId, { autoplay, videoId, mute, fullscreen, controls } = {}) {
+		buildPlaylistSrc(playlistId, { autoplay, videoId, mute, fullscreen, controls, related } = {}) {
 			if (!playlistId) throw new TypeError("buildPlaylistSrc(): playlistId is required");
 			const q = this.#params({
 				autoplay,
 				mute,
 				fullscreen,
-				controls
+				controls,
+				related
 			});
 			q.set("list", playlistId);
 			return this.#url(videoId ? encodeURIComponent(videoId) : "videoseries", q);
@@ -2572,16 +2588,17 @@
 			};
 		}
 		/** What a region asks of the embed, as URL parameters (nothing for the defaults). */
-		#viewParams({ fullscreen = true, controls = true } = {}) {
+		#viewParams({ fullscreen = true, controls = true, related = true } = {}) {
 			return {
 				...fullscreen ? {} : { fs: "0" },
 				...controls ? {} : {
 					controls: "0",
 					disablekb: "1"
-				}
+				},
+				...related ? {} : { rel: "0" }
 			};
 		}
-		#params({ autoplay, startSeconds, mute, fullscreen, controls } = {}) {
+		#params({ autoplay, startSeconds, mute, fullscreen, controls, related } = {}) {
 			const q = new URLSearchParams();
 			if (this.#enablejsapi) {
 				q.set("enablejsapi", "1");
@@ -2592,7 +2609,8 @@
 			if (startSeconds > 0) q.set("start", String(Math.floor(startSeconds)));
 			for (const [name, value] of Object.entries(this.#viewParams({
 				fullscreen,
-				controls
+				controls,
+				related
 			}))) q.set(name, value);
 			return q;
 		}
@@ -2909,20 +2927,15 @@
 		#createIframe;
 		#fullscreen;
 		#controls;
+		#related;
 		#bridge = null;
-		/**
-		* @param {YouTubeEmbedSrcBuilder} options.builder
-		* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
-		* @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
-		* @param {boolean} fullscreen
-		* @param {boolean} controls
-		*/
-		constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true }) {
+		constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true, related = true }) {
 			super();
 			this.#builder = builder;
 			this.#createIframe = createIframe;
 			this.#fullscreen = fullscreen;
 			this.#controls = controls;
+			this.#related = related;
 			if (iframe) {
 				this.#prepareAdopted(iframe);
 				this.#attach(iframe, false);
@@ -2936,7 +2949,8 @@
 			const restricted = !this.#fullscreen && restrictIframeFullscreen(iframe);
 			const { src, changed } = this.#builder.prepareAdopted(iframe.src, {
 				fullscreen: this.#fullscreen,
-				controls: this.#controls
+				controls: this.#controls,
+				related: this.#related
 			});
 			if (changed || restricted) iframe.src = src;
 		}
@@ -3084,7 +3098,8 @@
 		#src(info, { autoplay, index }) {
 			const view = {
 				fullscreen: this.#fullscreen,
-				controls: this.#controls
+				controls: this.#controls,
+				related: this.#related
 			};
 			if (info instanceof VideoInfo) return this.#builder.buildVideoSrc(info.videoId, {
 				autoplay,
@@ -3135,6 +3150,13 @@
 				title: "OK.ru video player",
 				allow: "autoplay; fullscreen",
 				referrerPolicy: "strict-origin-when-cross-origin"
+			},
+			tiktok: {
+				width: "325",
+				height: "578",
+				title: "TikTok video player",
+				allow: "autoplay; fullscreen; encrypted-media; picture-in-picture; clipboard-write",
+				referrerPolicy: "strict-origin-when-cross-origin"
 			}
 		});
 		register(name, preset) {
@@ -3184,13 +3206,14 @@
 			if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 			return this.#infoParser.parseDefinition(definition);
 		}
-		createView({ iframe = null, fullscreen = true, controls = true } = {}) {
+		createView({ iframe = null, fullscreen = true, controls = true, related = true } = {}) {
 			return new YouTubeView({
 				builder: this.#embedSrcBuilder,
 				createIframe: (src) => this.#iframes.create("youtube", src, { fullscreen }),
 				iframe,
 				fullscreen,
-				controls
+				controls,
+				related
 			});
 		}
 	};
@@ -3678,8 +3701,8 @@
 		}
 	};
 	// src/providers/okru/OkruView.js
-	var CONTROLS_STYLE_ID = "lp-okru-controls-style";
-	var CONTROLS_CSS = `iframe[data-lp-controls="off"]{pointer-events:none}`;
+	var CONTROLS_STYLE_ID$1 = "lp-okru-controls-style";
+	var CONTROLS_CSS$1 = `iframe[data-lp-controls="off"]{pointer-events:none}`;
 	/**
 	* An Ok.ru iframe + its bridge. Ok.ru has no "load" command: loading = changing the src.
 	* A list of videos is emulated here: the view moves through the ids and goes to the next one on `ended`.
@@ -3804,7 +3827,7 @@
 		}
 		#attach(iframe, owned, { loaded = false } = {}) {
 			if (!this.#controls) {
-				injectStyles(CONTROLS_STYLE_ID, CONTROLS_CSS);
+				injectStyles(CONTROLS_STYLE_ID$1, CONTROLS_CSS$1);
 				iframe.setAttribute("data-lp-controls", "off");
 			}
 			this.setRoot(iframe, owned);
@@ -3999,7 +4022,7 @@
 	// src/providers/youtube/YouTubeMetaResolver.js
 	var DAY = 864e5;
 	/** The fields of an item the API can give (the same names as the VideoInfo getters). */
-	var FIELDS = [
+	var FIELDS$1 = [
 		"title",
 		"description",
 		"channel",
@@ -4007,10 +4030,10 @@
 		"thumbnail",
 		"duration"
 	];
-	var fieldsOf = (source = {}) => Object.fromEntries(FIELDS.map((f) => [f, source[f]]));
+	var fieldsOf$1 = (source = {}) => Object.fromEntries(FIELDS$1.map((f) => [f, source[f]]));
 	var fillMeta = (metaBase, metaFetched = {}) => {
 		const result = { ...metaBase };
-		for (const f of FIELDS) if (!isEmpty(metaFetched[f])) result[f] = metaFetched[f];
+		for (const f of FIELDS$1) if (!isEmpty(metaFetched[f])) result[f] = metaFetched[f];
 		return result;
 	};
 	/** "PL123#3": the id given to a playlist item whose id is unknown (see applyItems). */
@@ -4065,7 +4088,7 @@
 			return info.isPlaylist ? this.#resolveList(info, force) : this.#resolveVideo(info, force);
 		}
 		async #resolveVideo(info, force) {
-			const declared = fieldsOf(info);
+			const declared = fieldsOf$1(info);
 			if (!force && this.#isComplete(declared)) return null;
 			if (!this.#api?.available) return null;
 			let meta;
@@ -4083,7 +4106,7 @@
 		async #resolveList(info, force) {
 			const declared = info.videos.map((v) => ({
 				id: v.videoId,
-				meta: fieldsOf(v)
+				meta: fieldsOf$1(v)
 			}));
 			if (!force && declared.length > 0 && declared.every((d) => this.#isComplete(d.meta))) return null;
 			let fetched = [];
@@ -4151,6 +4174,99 @@
 					title: filled.title || this.#fallbackTitle(index)
 				};
 			});
+		}
+	};
+	// src/providers/tiktok/TikTokMetaResolver.js
+	var HOUR = 36e5;
+	var FIELDS = [
+		"title",
+		"description",
+		"channel",
+		"channelUrl",
+		"thumbnail",
+		"duration"
+	];
+	var fieldsOf = (source = {}) => Object.fromEntries(FIELDS.map((f) => [f, source[f]]));
+	/** Thin client of the public oEmbed endpoint (no key needed): https://www.tiktok.com/oembed?url=... */
+	var TikTokOEmbed = class {
+		#fetch;
+		#timeoutMs;
+		/** @param {{ fetch?: typeof fetch, timeoutMs?: number }} [options] `fetch` can be a proxy when CORS blocks the browser. */
+		constructor({ fetch = globalThis.fetch?.bind(globalThis), timeoutMs = 3e3 } = {}) {
+			this.#fetch = fetch;
+			this.#timeoutMs = timeoutMs;
+		}
+		/** @param {string} url canonical video url (https://www.tiktok.com/@user/video/ID) */
+		async get(url) {
+			const res = await this.#fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(this.#timeoutMs) });
+			if (!res.ok) throw new Error(`TikTok oEmbed ${res.status}`);
+			const data = await res.json();
+			return {
+				title: data.title ?? "",
+				description: "",
+				channel: data.author_name ?? "",
+				channelUrl: data.author_url ?? "",
+				thumbnail: data.thumbnail_url ?? ""
+			};
+		}
+	};
+	/** The canonical url oEmbed needs (it requires the @user part): only known when the link declared it. */
+	function canonicalUrl(info) {
+		try {
+			const u = new URL(info.source?.url);
+			return /^\/@[^/]+\/video\/\d+/.test(u.pathname) ? `https://www.tiktok.com${u.pathname.replace(/\/+$/, "")}` : null;
+		} catch {
+			return null;
+		}
+	}
+	/**
+	* Completes the metadata of a single TikTok video (title = caption, channel = author, thumbnail).
+	* Same contract as YouTubeMetaResolver: `resolve(info, { force })` -> items | null. It never rejects and
+	* never overwrites what is declared (applyDefinition only fills empty fields).
+	*
+	* Lists are not looked up (their items have no known canonical url).
+	* oEmbed thumbnail urls are signed and expire: the cache is short (6 h by default).
+	*/
+	var TikTokMetaResolver = class {
+		#oembed;
+		#cache;
+		#ttlMs;
+		#required;
+		/**
+		* @param {object} [options]
+		* @param {TikTokOEmbed} [options.oembed]
+		* @param {{ get(key): any, set(key, value, ttlMs): void }|null} [options.cache]
+		* @param {number} [options.ttlMs]
+		* @param {string[]} [options.required] Fields that must not stay empty (the oEmbed call is skipped when all are filled).
+		*/
+		constructor({ oembed = new TikTokOEmbed(), cache = null, ttlMs = 6 * HOUR, required = ["title", "thumbnail"] } = {}) {
+			this.#oembed = oembed;
+			this.#cache = cache;
+			this.#ttlMs = ttlMs;
+			this.#required = required;
+		}
+		async resolve(info, { force = false } = {}) {
+			if (info.provider !== "tiktok" || info.isPlaylist) return null;
+			const declared = fieldsOf(info);
+			if (!force && this.#required.every((field) => !isEmpty(declared[field]))) return null;
+			const url = canonicalUrl(info);
+			if (!url) return null;
+			const key = `oembed:v1:${info.videoId}`;
+			let meta = this.#cache?.get(key);
+			if (!meta) {
+				try {
+					meta = await this.#oembed.get(url);
+				} catch (error) {
+					console.warn("[TikTokMetaResolver] oEmbed failed:", error.message);
+					return null;
+				}
+				this.#cache?.set(key, meta, this.#ttlMs);
+			}
+			return [{
+				id: info.videoId,
+				...declared,
+				...Object.fromEntries(FIELDS.filter((f) => !isEmpty(meta[f]) && isEmpty(declared[f])).map((f) => [f, meta[f]]))
+			}];
 		}
 	};
 	// src/ui/panel/groupBySeason.js
@@ -4849,6 +4965,7 @@
     .lp-tip.lp-show{opacity:1;transform:none}
     .lp-tip[data-provider=youtube]{background:radial-gradient(circle at 50% 30%, #1c1111 0%, #0d0d0d 70%); --fa:#4d1414; --fb:#141414}
     .lp-tip[data-provider=okru]{background:radial-gradient(circle at 50% 30%, #1c1510 0%, #0d0d0d 70%); --fa:#5a3508; --fb:#181108}
+    .lp-tip[data-provider=tiktok]{background:radial-gradient(circle at 50% 30%, #0f1b1d 0%, #0d0d0d 70%); --fa:#0b3a40; --fb:#101010}
     
     .lp-tip img,.lp-tip-loader{display:block;width:100%;height:100%;object-fit:cover}
     .lp-tip img[hidden],.lp-tip-loader[hidden]{display:none}
@@ -4993,6 +5110,725 @@
 			this.#el = null;
 		}
 	};
+	// src/providers/tiktok/TikTokInfoParser.js
+	/** TikTok video ids are numeric (snowflake: 19 digits today). */
+	var VIDEO_ID_RE = /^\d{10,25}$/;
+	/**
+	* Page urls:
+	*   /@user/video/ID · /video/ID · /v/ID.html · /embed/ID · /embed/v2/ID · /player/v1/ID
+	*/
+	var VIDEO_PATH_RE = /^\/(?:@[^/]+\/video|video|v|embed\/v2|embed|player\/v1)\/(\d{10,25})(?:\.html)?\/?$/;
+	var SRC_PATH_RE = /^\/(?:player\/v1|embed\/v2|embed)\/(\d{10,25})\/?$/;
+	var decodeText = (text) => {
+		try {
+			return decodeURIComponent(text);
+		} catch {
+			return text;
+		}
+	};
+	var rawQueryParam = (parsedUrl, name) => {
+		for (const pair of parsedUrl.search.slice(1).split("&")) {
+			const separator = pair.indexOf("=");
+			if ((separator === -1 ? pair : pair.slice(0, separator)) === name) return separator === -1 ? "" : pair.slice(separator + 1);
+		}
+		return null;
+	};
+	var splitIds = (raw) => raw.split(",").map((s) => decodeText(s).trim()).filter((id) => VIDEO_ID_RE.test(id));
+	/** Split BEFORE decoding: a comma inside a title is %2C, a raw comma separates two titles. */
+	var splitLabels = (raw) => raw ? raw.split(",").map((s) => decodeText(s).trim()) : [];
+	/**
+	* Reads TikTok links, iframes and definitions.
+	*
+	* TikTok has no playlist: a list of videos is emulated like Okru does, with
+	*   https://www.tiktok.com/@user/video/ID1?video_ids=ID1,ID2,ID3&index=1&labels=A,B,C
+	*
+	* Short links (vm.tiktok.com, vt.tiktok.com, tiktok.com/t/...) are redirects: they cannot be resolved
+	* from the browser (CORS), so they are refused with an explicit message.
+	*/
+	var TikTokInfoParser = class extends InfoParser {
+		isValidVideoId(id) {
+			return typeof id === "string" && VIDEO_ID_RE.test(id);
+		}
+		parseUrl(url) {
+			const u = this.getValidUrl(url);
+			if (!u) throw new Error("Invalid URL");
+			const host = u.hostname.toLowerCase().replace(/^(www|m)\./, "");
+			const path = u.pathname;
+			if (host === "vm.tiktok.com" || host === "vt.tiktok.com" || host === "tiktok.com" && /^\/t\//.test(path)) throw new Error("TikTok short links cannot be resolved in the browser: use the full url (https://www.tiktok.com/@user/video/ID)");
+			if (host !== "tiktok.com") throw new Error("Unsupported TikTok URL");
+			const rawIds = rawQueryParam(u, "video_ids");
+			if (rawIds !== null) {
+				const videoIds = splitIds(rawIds);
+				if (!videoIds.length) throw new Error("No valid video IDs");
+				return new UrlInfo({
+					kind: "videoList",
+					videoIds,
+					videoId: videoIds[0],
+					index: toInt(u.searchParams.get("index")),
+					labels: splitLabels(rawQueryParam(u, "labels")),
+					format: FORMATS.PORTRAIT,
+					source: url
+				});
+			}
+			if (/^\/@[^/]+\/photo\//.test(path)) throw new Error("TikTok photo posts cannot be embedded");
+			const match = VIDEO_PATH_RE.exec(path);
+			if (!match) throw new Error("Unsupported TikTok URL");
+			return new UrlInfo({
+				kind: "video",
+				videoId: match[1],
+				format: FORMATS.PORTRAIT,
+				source: url
+			});
+		}
+		parseSrc(src) {
+			const u = this.getValidUrl(src);
+			if (!u) throw new Error(`Invalid URL: ${JSON.stringify(src)}`);
+			const host = u.hostname.toLowerCase().replace(/^(www|m)\./, "");
+			if (host !== "tiktok.com") throw new Error(`Invalid TikTok embed host: '${host}'`);
+			const m = SRC_PATH_RE.exec(u.pathname);
+			if (!m) throw new Error(`Invalid TikTok embed path: '${u.pathname}'`);
+			return new SrcInfo({
+				kind: "video",
+				videoId: m[1],
+				autoplay: toBool01(u.searchParams.get("autoplay")),
+				mute: null,
+				format: FORMATS.PORTRAIT,
+				source: src
+			});
+		}
+		parseFromFrame(frame) {
+			if (!frame || frame.tagName !== "IFRAME") throw new Error(`Expected an IFRAME element, but received: ${describe(frame)}`);
+			const urlInfos = this.parseSrc(frame.src);
+			const host = frame.parentElement;
+			if (!host) throw new Error(`Iframe has no parent element (src: "${frame.src || "(empty)"}")`);
+			return new VideoInfo({
+				provider: "tiktok",
+				target: host.id ||= `host:${uniqueId()}`,
+				videoId: urlInfos.videoId,
+				autoplay: toAutoplayMode(urlInfos.autoplay),
+				format: FORMATS.PORTRAIT,
+				source: {
+					url: urlInfos.source,
+					element: frame,
+					kind: SOURCE_KINDS.FRAME
+				}
+			});
+		}
+		/** @param {{username?: string}} def  `username` only makes the canonical url nicer (the player ignores it). */
+		buildUrl(def) {
+			if (!def) throw new TypeError("buildUrl(): a definition object is required");
+			if (def.playlistId) throw new TypeError("buildUrl(): playlists are not supported");
+			const user = def.username ? `@${String(def.username).replace(/^@/, "")}` : "@_";
+			if (Array.isArray(def.videoIds)) {
+				if (def.videoIds.length === 0) throw new TypeError("buildUrl(): videoIds array cannot be empty");
+				const first = def.videoIds[0];
+				if (!first) throw new TypeError("buildUrl(): the first videoId in videoIds is invalid");
+				const index = def.index ? `&index=${def.index}` : "";
+				return `https://www.tiktok.com/${user}/video/${first}?video_ids=${def.videoIds.join(",")}${index}`;
+			}
+			if (!def.videoId) throw new TypeError("buildUrl(): either videoId or a non-empty videoIds array is required");
+			return `https://www.tiktok.com/${user}/video/${def.videoId}`;
+		}
+		parseDefinition(def, element) {
+			const urlInfos = this.parseUrl(def.url);
+			const videos = def.videos ?? [];
+			if (!Array.isArray(videos)) throw new Error("videos must be an array");
+			const source = {
+				url: urlInfos.source,
+				element,
+				kind: element ? SOURCE_KINDS.LINK : SOURCE_KINDS.DEFINITION
+			};
+			switch (urlInfos.kind) {
+				case "video": return new VideoInfo({
+					provider: "tiktok",
+					target: def.target,
+					videoId: urlInfos.videoId,
+					autoplay: toAutoplayMode(def.autoplay),
+					startSeconds: timeToSeconds(def.start),
+					title: def.title ?? "",
+					description: def.description ?? "",
+					channel: def.channel ?? "",
+					channelUrl: def.channelUrl ?? "",
+					thumbnail: def.thumbnail ?? "",
+					duration: timeToSeconds(def.duration),
+					showOnInit: def.showOnInit,
+					key: def.key,
+					extra: def.extra,
+					format: toFormat(def.format) ?? urlInfos.format ?? FORMATS.PORTRAIT,
+					mute: def.mute,
+					source
+				});
+				case "videoList": {
+					const { labels, videoIds } = urlInfos;
+					if (labels.length && labels.length !== videoIds.length) console.warn(`[TikTokProvider] ${labels.length} labels for ${videoIds.length} videos (a comma in a title that is not encoded as %2C?)`);
+					const list = new VideoListInfo({
+						provider: "tiktok",
+						target: def.target,
+						videoIds,
+						index: urlInfos.index ?? def.index,
+						showOnInit: def.showOnInit,
+						autoplay: toAutoplayMode(def.autoplay),
+						key: def.key,
+						extra: def.extra,
+						format: toFormat(def.format) ?? FORMATS.PORTRAIT,
+						mute: def.mute,
+						source
+					});
+					videoIds.forEach((videoId, i) => {
+						const v = videos.length ? videos[i] : { title: labels[i] };
+						list.addVideo(new VideoInfo({
+							provider: "tiktok",
+							target: def.target,
+							videoId,
+							autoplay: toAutoplayMode(v?.autoplay ?? def.autoplay),
+							startSeconds: timeToSeconds(v?.start),
+							title: v?.title ?? "",
+							description: v?.description ?? "",
+							channel: v?.channel ?? "",
+							channelUrl: v?.channelUrl ?? "",
+							thumbnail: v?.thumbnail ?? "",
+							duration: timeToSeconds(v?.duration),
+							key: v?.key,
+							extra: v?.extra,
+							format: toFormat(v?.format ?? def.format) ?? FORMATS.PORTRAIT
+						}));
+					});
+					return list;
+				}
+			}
+		}
+	};
+	// src/providers/tiktok/TikTokEmbedSrcBuilder.js
+	/** Option name -> query parameter of the TikTok Embed Player. */
+	var FLAGS = Object.freeze({
+		controls: "controls",
+		progressBar: "progress_bar",
+		playButton: "play_button",
+		volumeControl: "volume_control",
+		fullscreenButton: "fullscreen_button",
+		timestamp: "timestamp",
+		musicInfo: "music_info",
+		description: "description",
+		rel: "rel",
+		nativeContextMenu: "native_context_menu",
+		closedCaption: "closed_caption"
+	});
+	var EMBED_PATH = /^\/(?:player\/v1|embed\/v2|embed)\/(\d+)\/?$/;
+	/**
+	* Builds the src of a TikTok Embed Player iframe: https://www.tiktok.com/player/v1/ID?...
+	*
+	* @param {object} [options] Booleans, each one maps to a player parameter (see FLAGS):
+	*   controls, progressBar, playButton, volumeControl, fullscreenButton, timestamp, musicInfo,
+	*   description, rel, nativeContextMenu, closedCaption. Left undefined: the player's own default.
+	*   `rel` is false by default (no related videos at the end).
+	*   What a region asks (fullscreen: false, controls: false) always wins over these options.
+	*/
+	var TikTokEmbedSrcBuilder = class TikTokEmbedSrcBuilder {
+		static #BASE_URL = "https://www.tiktok.com/player/v1";
+		#options;
+		constructor(options = {}) {
+			this.#options = { ...options };
+		}
+		/** @param {{ videoId: string, autoplay?: boolean, fullscreen?: boolean, controls?: boolean }} params */
+		build({ videoId, autoplay = false, fullscreen = true, controls = true, related = true } = {}) {
+			if (!videoId) throw new TypeError("videoId is required");
+			const q = new URLSearchParams();
+			for (const [option, name] of Object.entries(FLAGS)) if (this.#options[option] !== void 0) q.set(name, this.#options[option] ? "1" : "0");
+			if (autoplay) q.set("autoplay", "1");
+			for (const [name, value] of Object.entries(this.#viewParams({
+				fullscreen,
+				controls,
+				related
+			}))) q.set(name, value);
+			const s = q.toString();
+			return `${TikTokEmbedSrcBuilder.#BASE_URL}/${encodeURIComponent(videoId)}${s ? `?${s}` : ""}`;
+		}
+		/**
+		* An iframe already in the page: moved to the player URL (an /embed/v2/ iframe does not speak the
+		* postMessage protocol) and made to follow the region (fullscreen button, controls).
+		* The caller reloads the iframe when `changed`.
+		* @returns {{src: string, changed: boolean}}
+		*/
+		prepareAdopted(src, { fullscreen = true, controls = true, related = true } = {}) {
+			let url;
+			try {
+				url = new URL(src);
+			} catch {
+				return {
+					src,
+					changed: false
+				};
+			}
+			const match = EMBED_PATH.exec(url.pathname);
+			if (!match) return {
+				src,
+				changed: false
+			};
+			let changed = false;
+			const path = `/player/v1/${match[1]}`;
+			if (url.pathname !== path) {
+				url.pathname = path;
+				changed = true;
+			}
+			for (const [name, value] of Object.entries(this.#viewParams({
+				fullscreen,
+				controls,
+				related
+			}))) {
+				if (url.searchParams.get(name) === value) continue;
+				url.searchParams.set(name, value);
+				changed = true;
+			}
+			return {
+				src: url.href,
+				changed
+			};
+		}
+		/** What a region asks of the embed, as URL parameters (nothing for the defaults). */
+		#viewParams({ fullscreen = true, controls = true, related = true } = {}) {
+			return {
+				...controls ? {} : { controls: "0" },
+				...fullscreen ? {} : { fullscreen_button: "0" },
+				...related ? {} : { rel: "0" }
+			};
+		}
+	};
+	// src/providers/tiktok/TikTokIframeBridge.js
+	/** Event types sent to subscribers. */
+	var TikTokBridgeEvent = Object.freeze({
+		Ready: "ready",
+		StateChange: "stateChange",
+		VideoPlay: "videoPlay",
+		VideoPause: "videoPause",
+		VideoBuffering: "videoBuffering",
+		VideoEnded: "videoEnded",
+		TimeUpdate: "timeUpdate",
+		VolumeChange: "volumeChange",
+		MuteChange: "muteChange",
+		Error: "error",
+		Message: "message"
+	});
+	/** Every message of the TikTok Embed Player (both directions) carries this key set to true. */
+	var NAMESPACE = "x-tiktok-player";
+	var DEFAULT_ORIGIN = "https://www.tiktok.com";
+	/**
+	* postMessage bridge to the TikTok Embed Player (https://www.tiktok.com/player/v1/ID).
+	*
+	* Commands (page -> player):  { "x-tiktok-player": true, type, value }
+	*   play · pause · mute · unMute · seekTo (value: seconds)
+	*
+	* Messages (player -> page), same envelope:
+	*   onPlayerReady
+	*   onStateChange   value: -1 unstarted | 0 ended | 1 playing | 2 paused | 3 buffering
+	*   onCurrentTime   value: { currentTime, duration }
+	*   onVolumeChange  value: number (0..100 or 0..1: normalised to 0..1 here)
+	*   onMute          value: boolean
+	*   onError         value: error info
+	*
+	* The player has no handshake: it talks first (onPlayerReady). Commands wait in a queue until it has.
+	*/
+	var TikTokIframeBridge = class {
+		#iframe;
+		#window;
+		#listeners = /* @__PURE__ */ new Map();
+		#connected = false;
+		#ready = false;
+		#readySrc = null;
+		#queue = [];
+		#known = {};
+		constructor(iframe, { window = globalThis } = {}) {
+			this.#iframe = iframe;
+			this.#window = window;
+		}
+		/**
+		* @param {(event: object) => void} onEvent
+		* @param {{types?: Iterable<string>}} [options] Omitted or empty: every typed event except `message`.
+		* @returns {() => void}
+		*/
+		subscribe(onEvent, { types } = {}) {
+			const wanted = types ? new Set(types) : null;
+			this.#listeners.set(onEvent, wanted?.size ? wanted : null);
+			return () => this.#listeners.delete(onEvent);
+		}
+		connect() {
+			if (this.#connected) return;
+			this.#connected = true;
+			this.#window.addEventListener("message", this.#onMessage);
+			this.#iframe.addEventListener("load", this.#onIframeLoaded);
+		}
+		disconnect() {
+			if (!this.#connected) return;
+			this.#connected = false;
+			this.#window.removeEventListener("message", this.#onMessage);
+			this.#iframe.removeEventListener("load", this.#onIframeLoaded);
+			this.#queue.length = 0;
+			this.#listeners.clear();
+		}
+		/** The src is about to change: forget the previous document, wait for the new one to say it is ready. */
+		resetState() {
+			this.#ready = false;
+			this.#readySrc = null;
+			this.#known = {};
+			this.#queue.length = 0;
+		}
+		/** Sends a command, or keeps it until the player is ready. */
+		command(func, args = void 0) {
+			const message = {
+				[NAMESPACE]: true,
+				type: func,
+				value: args
+			};
+			if (this.#ready) this.send(message);
+			else this.#queue.push(message);
+		}
+		/** Posts an object as it is (the player reads `e.data["x-tiktok-player"]` on an OBJECT). */
+		send(message) {
+			this.#iframe.contentWindow?.postMessage(message, this.#getTargetOrigin());
+		}
+		#onIframeLoaded = () => {
+			if (this.#ready && this.#readySrc === this.#iframe.src) return;
+			this.#ready = false;
+			this.#known = {};
+		};
+		#onMessage = (e) => {
+			if (e.source !== this.#iframe.contentWindow) return;
+			const d = this.#parse(e.data);
+			if (!d || d[NAMESPACE] !== true || !d.type) return;
+			this.#emit({
+				type: TikTokBridgeEvent.Message,
+				name: d.type,
+				info: d
+			});
+			this.#markReady();
+			switch (d.type) {
+				case "onStateChange":
+					this.#handleState(d.value);
+					break;
+				case "onCurrentTime":
+					this.#emit({
+						type: TikTokBridgeEvent.TimeUpdate,
+						time: d.value?.currentTime,
+						duration: d.value?.duration
+					});
+					break;
+				case "onVolumeChange": {
+					const v = Number(d.value);
+					if (Number.isFinite(v)) this.#handleSound({ volume: v > 1 ? v / 100 : v });
+					break;
+				}
+				case "onMute":
+					this.#handleSound({ muted: Boolean(d.value) });
+					break;
+				case "onError": this.#emit({
+					type: TikTokBridgeEvent.Error,
+					message: d.value?.message ?? String(d.value ?? "")
+				});
+			}
+		};
+		#handleState(state) {
+			if (!this.#remember("state", state)) return;
+			this.#emit({
+				type: TikTokBridgeEvent.StateChange,
+				state
+			});
+			switch (state) {
+				case 1:
+					this.#emit({ type: TikTokBridgeEvent.VideoPlay });
+					break;
+				case 2:
+					this.#emit({ type: TikTokBridgeEvent.VideoPause });
+					break;
+				case 3:
+					this.#emit({ type: TikTokBridgeEvent.VideoBuffering });
+					break;
+				case 0: this.#emit({ type: TikTokBridgeEvent.VideoEnded });
+			}
+		}
+		/** Volume and mute are notified on their own change only. */
+		#handleSound({ volume, muted }) {
+			const volumeChanged = this.#remember("volume", volume);
+			const mutedChanged = this.#remember("muted", muted);
+			const sound = {
+				volume: this.#known.volume ?? null,
+				muted: this.#known.muted ?? null
+			};
+			if (volumeChanged) this.#emit({
+				type: TikTokBridgeEvent.VolumeChange,
+				...sound
+			});
+			if (mutedChanged) this.#emit({
+				type: TikTokBridgeEvent.MuteChange,
+				...sound
+			});
+		}
+		#remember(name, value) {
+			if (value == null || this.#known[name] === value) return false;
+			this.#known[name] = value;
+			return true;
+		}
+		#markReady() {
+			if (this.#ready) return;
+			this.#ready = true;
+			this.#readySrc = this.#iframe.src;
+			this.#queue.splice(0).forEach((message) => this.send(message));
+			this.#emit({ type: TikTokBridgeEvent.Ready });
+		}
+		#emit(event) {
+			for (const [onEvent, types] of [...this.#listeners]) {
+				if (!(types ? types.has(event.type) : event.type !== TikTokBridgeEvent.Message)) continue;
+				try {
+					onEvent(event);
+				} catch (error) {
+					console.error("[TikTokIframeBridge] subscriber failed", error);
+				}
+			}
+		}
+		#parse(data) {
+			if (!data) return null;
+			if (typeof data === "object") return data;
+			try {
+				return JSON.parse(data);
+			} catch {
+				return null;
+			}
+		}
+		#getTargetOrigin() {
+			try {
+				return new URL(this.#iframe.src).origin;
+			} catch {
+				return DEFAULT_ORIGIN;
+			}
+		}
+	};
+	// src/providers/tiktok/TikTokView.js
+	var CONTROLS_STYLE_ID = "lp-tiktok-controls-style";
+	var CONTROLS_CSS = `iframe[data-lp-controls="off"]{pointer-events:none}`;
+	/**
+	* A TikTok iframe + its bridge. The player has no "load" command: loading = changing the src.
+	* A list of videos is emulated here (like OkruView): the view walks through the ids and goes to the
+	* next one on `ended`. A single video is a list of one.
+	*
+	* Not supported by the TikTok player: volume level (setVolume does nothing), start time in the url
+	* (a `start` is applied with a seekTo once the player is ready).
+	*/
+	var TikTokView = class extends MediaView {
+		kind = "tiktok";
+		togglePosition = "top-right";
+		fullscreenPosition = "top-left";
+		#createIframe;
+		#builder;
+		#bridge = null;
+		/** @type {{ id: string, info: object|null }[]} */
+		#items = [];
+		#index = 0;
+		#fullscreen;
+		#controls;
+		#related;
+		#muteOnLoad = false;
+		/**
+		* @param {TikTokEmbedSrcBuilder} options.builder
+		* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
+		* @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
+		*/
+		constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true, related = true }) {
+			super();
+			this.#builder = builder;
+			this.#createIframe = createIframe;
+			this.#fullscreen = fullscreen;
+			this.#controls = controls;
+			this.#related = related;
+			if (iframe) {
+				!fullscreen && restrictIframeFullscreen(iframe);
+				const { src } = builder.prepareAdopted(iframe.src, {
+					fullscreen,
+					controls,
+					related
+				});
+				iframe.src = src;
+				this.#attach(iframe, false);
+			}
+		}
+		get canMute() {
+			return true;
+		}
+		load(info, { autoplay = false, index = 0 } = {}) {
+			this.#muteOnLoad = Boolean(info.mute);
+			this.#items = info instanceof VideoListInfo ? info.videoIds.map((id, i) => ({
+				id,
+				info: info.videos[i] ?? null
+			})) : [{
+				id: info.videoId,
+				info
+			}];
+			this.#show(index, autoplay);
+		}
+		play() {
+			this.#bridge?.command("play");
+		}
+		pause() {
+			this.#bridge?.command("pause");
+		}
+		next() {
+			this.#show(this.#index + 1, true);
+		}
+		previous() {
+			this.#show(this.#index - 1, true);
+		}
+		playAt(index) {
+			this.#show(index, true);
+		}
+		/** Another item of the list: the src changes, with or without autoplay. */
+		selectItem(info, index, { autoplay = true } = {}) {
+			this.#show(index, autoplay);
+		}
+		seekTo(seconds, { play = true } = {}) {
+			this.#bridge?.command("seekTo", seconds);
+			if (play) this.#bridge?.command("play");
+		}
+		mute() {
+			this.#bridge?.command("mute");
+		}
+		unmute() {
+			this.#bridge?.command("unMute");
+		}
+		/** The TikTok player has no volume command. */
+		setVolume(volume) {}
+		command(name, args = null) {
+			if (!this.#bridge) return false;
+			this.#bridge.command(name, args ?? void 0);
+			return true;
+		}
+		dispose() {
+			this.root?.removeAttribute("data-lp-controls");
+			this.#bridge?.disconnect();
+			this.#bridge = null;
+			this.#items = [];
+			super.dispose();
+		}
+		#show(index, autoplay) {
+			const item = this.#items[index];
+			if (!item) return;
+			this.#index = index;
+			const src = this.#builder.build({
+				videoId: item.id,
+				autoplay,
+				fullscreen: this.#fullscreen,
+				controls: this.#controls,
+				related: this.#related
+			});
+			if (this.root) {
+				this.#bridge.resetState();
+				this.root.src = src;
+			} else {
+				if (!this.#createIframe) throw new Error("TikTokView: createIframe is required when no iframe is adopted");
+				this.#attach(this.#createIframe(src), true);
+			}
+			if (this.#muteOnLoad) this.#bridge.command("mute");
+			const start = item.info?.startSeconds;
+			if (start > 0) this.#bridge.command("seekTo", start);
+			if (this.#items.length > 1) this.emit({
+				type: "itemChange",
+				index
+			});
+		}
+		#attach(iframe, owned) {
+			if (!this.#controls) {
+				injectStyles(CONTROLS_STYLE_ID, CONTROLS_CSS);
+				iframe.setAttribute("data-lp-controls", "off");
+			}
+			this.setRoot(iframe, owned);
+			this.#bridge = new TikTokIframeBridge(iframe);
+			this.#bridge.subscribe((e) => this.#onBridgeEvent(e), { types: [
+				TikTokBridgeEvent.VideoPlay,
+				TikTokBridgeEvent.VideoPause,
+				TikTokBridgeEvent.VideoEnded,
+				TikTokBridgeEvent.MuteChange,
+				TikTokBridgeEvent.VolumeChange,
+				TikTokBridgeEvent.TimeUpdate,
+				TikTokBridgeEvent.Error
+			] });
+			this.#bridge.connect();
+		}
+		#onBridgeEvent(e) {
+			switch (e.type) {
+				case TikTokBridgeEvent.VideoPlay: return this.emit({
+					type: "state",
+					state: "playing",
+					index: this.#index
+				});
+				case TikTokBridgeEvent.VideoPause: return this.emit({
+					type: "state",
+					state: "paused",
+					index: this.#index
+				});
+				case TikTokBridgeEvent.VideoEnded:
+					this.emit({
+						type: "state",
+						state: "ended",
+						index: this.#index
+					});
+					if (this.#index + 1 < this.#items.length) this.next();
+					return;
+				case TikTokBridgeEvent.VolumeChange:
+				case TikTokBridgeEvent.MuteChange: return this.emit({
+					type: "sound",
+					muted: e.muted,
+					volume: e.volume
+				});
+				case TikTokBridgeEvent.TimeUpdate: return this.emit({
+					type: "time",
+					time: e.time,
+					duration: e.duration
+				});
+				case TikTokBridgeEvent.Error: return this.emit({
+					type: "error",
+					error: new Error(e.message || "TikTok player error")
+				});
+			}
+		}
+	};
+	// src/providers/tiktok/TikTokProvider.js
+	/**
+	* @param {object} [options]
+	* @param {TikTokInfoParser} [options.infoParser]
+	* @param {TikTokEmbedSrcBuilder} [options.embedSrcBuilder]
+	* @param {object} [options.embedOptions] Forwarded to TikTokEmbedSrcBuilder (musicInfo, description, rel...).
+	* @param {IframeFactory} [options.iframeFactory] Must know the "tiktok" preset (see IframeFactory.defaultPresets).
+	*/
+	var TikTokProvider = class extends MediaProvider {
+		id = "tiktok";
+		name = "TikTok";
+		hosts = ["tiktok.com"];
+		#infoParser;
+		#embedSrcBuilder;
+		#iframes;
+		constructor({ infoParser = null, embedSrcBuilder = null, embedOptions = {}, iframeFactory = null } = {}) {
+			super();
+			this.#infoParser = infoParser ?? new TikTokInfoParser();
+			this.#embedSrcBuilder = embedSrcBuilder ?? new TikTokEmbedSrcBuilder(embedOptions);
+			this.#iframes = iframeFactory ?? new IframeFactory();
+		}
+		getInfoFromLink(link) {
+			return this.#infoParser.parseFromLink(link);
+		}
+		getInfoFromFrame(frame) {
+			return this.#infoParser.parseFromFrame(frame);
+		}
+		getInfoFromDefinition(definition) {
+			if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
+			return this.#infoParser.parseDefinition(definition);
+		}
+		createView({ iframe = null, fullscreen = true, controls = true, related = true } = {}) {
+			return new TikTokView({
+				builder: this.#embedSrcBuilder,
+				createIframe: (src) => this.#iframes.create("tiktok", src, { fullscreen }),
+				iframe,
+				fullscreen,
+				controls,
+				related
+			});
+		}
+	};
 	// src/LinkPlayer.js
 	var scopeCounter = 0;
 	function scopeLabel(scope, el) {
@@ -5031,7 +5867,7 @@
 		#events = new Emitter();
 		#initialized = /* @__PURE__ */ new WeakSet();
 		#detachers = /* @__PURE__ */ new Set();
-		constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
+		constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, related = true, scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, tiktokEmbedOptions = {}, tiktokMeta = false, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
 			this.#root = resolveScope(scope);
 			this.#isGlobal = this.#root === null;
 			this.#id = this.#isGlobal ? "lp-global" : `lp-${scopeLabel(scope, this.#root)}`;
@@ -5046,7 +5882,11 @@
 				store: this.#store,
 				enabled: useStorage
 			});
-			this.#registry = registry ?? new ProviderRegistry([new YouTubeProvider(), new OkruProvider({ embedBaseUrl: okruEmbedBaseUrl })]);
+			this.#registry = registry ?? new ProviderRegistry([
+				new YouTubeProvider(),
+				new OkruProvider({ embedBaseUrl: okruEmbedBaseUrl }),
+				new TikTokProvider({ embedOptions: tiktokEmbedOptions })
+			]);
 			this.#views = new ViewFactory(this.#registry);
 			this.#host = regionHost ?? new RegionHost();
 			this.#catalog = new RegionCatalog({ create: (name) => this.#createRegion(name) });
@@ -5059,7 +5899,8 @@
 					cache: this.#store,
 					fallbackTitle,
 					required: youtubeMetaRequired
-				})
+				}),
+				tiktok: tiktokMeta === true ? new TikTokMetaResolver({ cache: this.#store }) : tiktokMeta || null
 			});
 			this.#regionOptions = {
 				currentBehavior,
@@ -5401,6 +6242,8 @@
 		MetaBehavior: () => MetaBehavior,
 		MetaService: () => MetaService,
 		MuteBehavior: () => MuteBehavior,
+		OkruBridgeEvent: () => OkruBridgeEvent,
+		OkruIframeBridge: () => OkruIframeBridge,
 		OkruProvider: () => OkruProvider,
 		PanelBehavior: () => PanelBehavior,
 		PanelRenderer: () => PanelRenderer,
@@ -5414,13 +6257,22 @@
 		SingleActiveAdapter: () => SingleActiveAdapter,
 		SrcInfo: () => SrcInfo,
 		ThumbnailService: () => ThumbnailService,
+		TikTokBridgeEvent: () => TikTokBridgeEvent,
+		TikTokEmbedSrcBuilder: () => TikTokEmbedSrcBuilder,
+		TikTokIframeBridge: () => TikTokIframeBridge,
+		TikTokInfoParser: () => TikTokInfoParser,
+		TikTokMetaResolver: () => TikTokMetaResolver,
+		TikTokProvider: () => TikTokProvider,
+		TikTokView: () => TikTokView,
 		ToggleRenderer: () => ToggleRenderer,
 		Tooltip: () => Tooltip,
 		TooltipRenderer: () => TooltipRenderer,
 		UrlInfo: () => UrlInfo,
 		VideoInfo: () => VideoInfo,
 		VideoListInfo: () => VideoListInfo,
+		YouTubeBridgeEvent: () => YouTubeBridgeEvent,
 		YouTubeDataApi: () => YouTubeDataApi,
+		YouTubeIframeBridge: () => YouTubeIframeBridge,
 		YouTubeMetaResolver: () => YouTubeMetaResolver,
 		YouTubeProvider: () => YouTubeProvider,
 		applyDefinition: () => applyDefinition,
