@@ -78,14 +78,3 @@ export async function leaveFullscreen() {
     const exit = document.exitFullscreen ?? document.webkitExitFullscreen;
     if (exit && fullscreenElement()) await exit.call(document);
 }
-
-/** YouTube keeps its fullscreen button even without the iframe permission: fs=0 removes it. */
-export function withYouTubeFsOff(src) {
-    try {
-        const url = new URL(src, location.href);
-        url.searchParams.set("fs", "0");
-        return url.href;
-    } catch {
-        return src;
-    }
-}

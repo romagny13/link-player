@@ -3,7 +3,6 @@ import {YouTubeInfoParser} from "./YouTubeInfoParser.js";
 import {YouTubeEmbedSrcBuilder} from "./YouTubeEmbedSrcBuilder.js";
 import {YouTubeView} from "./YouTubeView.js";
 import {IframeFactory} from "../IframeFactory.js";
-import {withYouTubeFsOff} from "../../utils/fullscreen.js";
 
 export class YouTubeProvider extends MediaProvider {
     id = "youtube";
@@ -33,12 +32,11 @@ export class YouTubeProvider extends MediaProvider {
         return this.#infoParser.parseDefinition(definition);
     }
 
-    createView({iframe = null, fullscreen = true} = {}) {
+    createView({iframe = null, fullscreen = true, controls = true} = {}) {
         return new YouTubeView({
             builder: this.#embedSrcBuilder,
-            createIframe: (src) => this.#iframes.create("youtube", fullscreen ? src : withYouTubeFsOff(src), {fullscreen}),
-            iframe,
-            fullscreen
+            createIframe: (src) => this.#iframes.create("youtube", src, {fullscreen}),
+            iframe, fullscreen, controls
         });
     }
 }

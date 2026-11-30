@@ -332,16 +332,6 @@ async function leaveFullscreen() {
 	const exit = document.exitFullscreen ?? document.webkitExitFullscreen;
 	if (exit && fullscreenElement()) await exit.call(document);
 }
-/** YouTube keeps its fullscreen button even without the iframe permission: fs=0 removes it. */
-function withYouTubeFsOff(src) {
-	try {
-		const url = new URL(src, location.href);
-		url.searchParams.set("fs", "0");
-		return url.href;
-	} catch {
-		return src;
-	}
-}
 // src/page/RegionHost.js
 /**
 * ROLE: look at a DOM scope and say what is in it. Nothing else.
@@ -626,6 +616,7 @@ var Region = class {
 	#from = null;
 	#sound = NO_SOUND;
 	#fullscreen;
+	#controls;
 	#clock = NO_CLOCK;
 	/**
 	* @param {object} options
@@ -634,7 +625,7 @@ var Region = class {
 	* @param {"toggle"|"skip"|"playPause"} [options.currentBehavior] What activate() does on the info already shown.
 	* @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
 	*/
-	constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native" }) {
+	constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true }) {
 		if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause") throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
 		if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop") throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
 		this.#name = name;
@@ -643,6 +634,7 @@ var Region = class {
 		this.#currentBehavior = currentBehavior;
 		this.#boundary = boundaryBehavior;
 		this.#fullscreen = toFullscreenMode(fullscreen, "native");
+		this.#controls = controls !== false;
 	}
 	get name() {
 		return this.#name;
@@ -691,6 +683,11 @@ var Region = class {
 		} catch {
 			return this.#fullscreen;
 		}
+	}
+	/** The data-controls of the region element wins over the option. */
+	get controlsEnabled() {
+		const v = this.#element?.dataset?.controls;
+		return v === void 0 || v === "" ? this.#controls : toBoolean(v) || v === "";
 	}
 	get time() {
 		return this.#clock.time;
@@ -870,7 +867,7 @@ var Region = class {
 		if (this.isCurrent(key) && this.#view) {
 			if (this.#currentBehavior === "skip") return false;
 			if (this.#currentBehavior === "playPause") {
-				this.#playerState === "playing" ? this.pause() : this.play();
+				this.togglePlay();
 				return true;
 			}
 			if (this.#currentBehavior === "toggle") {
@@ -912,6 +909,12 @@ var Region = class {
 		if (!this.current?.isPlaylist) return false;
 		this.#journal.updateCurrent({ index: toIndex(index) });
 		this.#commit("item", autoplay);
+		return true;
+	}
+	/** Plays when not playing, pauses when playing. @returns {boolean} false when there is no view to drive. */
+	togglePlay() {
+		if (!this.#view) return false;
+		this.#playerState === "playing" ? this.pause() : this.play();
 		return true;
 	}
 	play() {
@@ -963,7 +966,10 @@ var Region = class {
 		this.#events.clear();
 	}
 	#viewOptions() {
-		return { fullscreen: this.fullscreenMode === "native" };
+		return {
+			fullscreen: this.fullscreenMode === "native",
+			controls: this.controlsEnabled
+		};
 	}
 	#need(key) {
 		const info = this.#infos.get(key);
@@ -1144,13 +1150,17 @@ var ViewFactory = class {
 	constructor(registry) {
 		this.#registry = registry;
 	}
-	create(info, { fullscreen = true } = {}) {
-		return this.#registry.get(info.provider).createView({ fullscreen });
+	create(info, { fullscreen = true, controls = true } = {}) {
+		return this.#registry.get(info.provider).createView({
+			fullscreen,
+			controls
+		});
 	}
-	adopt(iframe, info, { fullscreen = true } = {}) {
+	adopt(iframe, info, { fullscreen = true, controls = true } = {}) {
 		return this.#registry.get(info.provider).createView({
 			iframe,
-			fullscreen
+			fullscreen,
+			controls
 		});
 	}
 };
@@ -2481,35 +2491,83 @@ var YouTubeEmbedSrcBuilder = class YouTubeEmbedSrcBuilder {
 	get origin() {
 		return this.#origin;
 	}
-	buildVideoSrc(videoId, { autoplay, startSeconds, mute } = {}) {
+	buildVideoSrc(videoId, { autoplay, startSeconds, mute, fullscreen, controls } = {}) {
 		if (!videoId) throw new TypeError("buildVideoSrc(): videoId is required");
 		const q = this.#params({
 			autoplay,
 			startSeconds,
-			mute
+			mute,
+			fullscreen,
+			controls
 		});
 		return this.#url(encodeURIComponent(videoId), q);
 	}
-	buildVideoListSrc(videoIds, { autoplay, index, startSeconds, mute } = {}) {
+	buildVideoListSrc(videoIds, { autoplay, index, startSeconds, mute, fullscreen, controls } = {}) {
 		if (!Array.isArray(videoIds) || !videoIds.length) throw new TypeError("buildVideoListSrc(): a non-empty array is required");
 		const q = this.#params({
 			autoplay,
 			startSeconds,
-			mute
+			mute,
+			fullscreen,
+			controls
 		});
 		q.set("playlist", videoIds.join(","));
 		return this.#url(encodeURIComponent(videoIds[0]), q);
 	}
-	buildPlaylistSrc(playlistId, { autoplay, videoId, mute } = {}) {
+	buildPlaylistSrc(playlistId, { autoplay, videoId, mute, fullscreen, controls } = {}) {
 		if (!playlistId) throw new TypeError("buildPlaylistSrc(): playlistId is required");
 		const q = this.#params({
 			autoplay,
-			mute
+			mute,
+			fullscreen,
+			controls
 		});
 		q.set("list", playlistId);
 		return this.#url(videoId ? encodeURIComponent(videoId) : "videoseries", q);
 	}
-	#params({ autoplay, startSeconds, mute } = {}) {
+	/**
+	* An iframe already in the page: what its src needs so that commands reach it (enablejsapi, origin)
+	* and so that it follows the region (fs, controls). The caller reloads the iframe when `changed`.
+	* @returns {{src: string, changed: boolean}}
+	*/
+	prepareAdopted(src, { fullscreen = true, controls = true } = {}) {
+		let url;
+		try {
+			url = new URL(src);
+		} catch {
+			return {
+				src,
+				changed: false
+			};
+		}
+		let changed = false;
+		const set = (name, value) => {
+			if (url.searchParams.get(name) === value) return;
+			url.searchParams.set(name, value);
+			changed = true;
+		};
+		set("enablejsapi", "1");
+		if (this.#origin) set("origin", this.#origin);
+		for (const [name, value] of Object.entries(this.#viewParams({
+			fullscreen,
+			controls
+		}))) set(name, value);
+		return {
+			src: url.href,
+			changed
+		};
+	}
+	/** What a region asks of the embed, as URL parameters (nothing for the defaults). */
+	#viewParams({ fullscreen = true, controls = true } = {}) {
+		return {
+			...fullscreen ? {} : { fs: "0" },
+			...controls ? {} : {
+				controls: "0",
+				disablekb: "1"
+			}
+		};
+	}
+	#params({ autoplay, startSeconds, mute, fullscreen, controls } = {}) {
 		const q = new URLSearchParams();
 		if (this.#enablejsapi) {
 			q.set("enablejsapi", "1");
@@ -2518,6 +2576,10 @@ var YouTubeEmbedSrcBuilder = class YouTubeEmbedSrcBuilder {
 		if (autoplay) q.set("autoplay", "1");
 		if (mute) q.set("mute", "1");
 		if (startSeconds > 0) q.set("start", String(Math.floor(startSeconds)));
+		for (const [name, value] of Object.entries(this.#viewParams({
+			fullscreen,
+			controls
+		}))) q.set(name, value);
 		return q;
 	}
 	#url(path, q) {
@@ -2831,42 +2893,38 @@ var YouTubeView = class extends MediaView {
 	togglePosition = "bottom-left";
 	#builder;
 	#createIframe;
+	#fullscreen;
+	#controls;
 	#bridge = null;
 	/**
 	* @param {YouTubeEmbedSrcBuilder} options.builder
 	* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
 	* @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
+	* @param {boolean} fullscreen
+	* @param {boolean} controls
 	*/
-	constructor({ builder, createIframe = null, iframe = null, fullscreen = true }) {
+	constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true }) {
 		super();
 		this.#builder = builder;
 		this.#createIframe = createIframe;
+		this.#fullscreen = fullscreen;
+		this.#controls = controls;
 		if (iframe) {
-			this.#prepareAdopted(iframe, { fullscreen });
+			this.#prepareAdopted(iframe);
 			this.#attach(iframe, false);
 		}
 	}
 	get canMute() {
 		return true;
 	}
-	/** Without enablejsapi the commands would never be sent: the iframe is reloaded once with it (and once for a removed permission: it only applies at the next navigation). */
-	#prepareAdopted(iframe, { fullscreen }) {
-		const restricted = !fullscreen && restrictIframeFullscreen(iframe);
-		try {
-			const url = new URL(iframe.src);
-			const origin = this.#builder.origin;
-			let changed = url.searchParams.get("enablejsapi") !== "1";
-			url.searchParams.set("enablejsapi", "1");
-			if (origin && url.searchParams.get("origin") !== origin) {
-				url.searchParams.set("origin", origin);
-				changed = true;
-			}
-			if (!fullscreen && url.searchParams.get("fs") !== "0") {
-				url.searchParams.set("fs", "0");
-				changed = true;
-			}
-			if (changed || restricted) iframe.src = url.href;
-		} catch {}
+	/** Reloaded once for everything that needs it (jsapi, origin, fs, controls, removed permission: it only applies at the next navigation). */
+	#prepareAdopted(iframe) {
+		const restricted = !this.#fullscreen && restrictIframeFullscreen(iframe);
+		const { src, changed } = this.#builder.prepareAdopted(iframe.src, {
+			fullscreen: this.#fullscreen,
+			controls: this.#controls
+		});
+		if (changed || restricted) iframe.src = src;
 	}
 	load(info, { autoplay = false, index = 0 } = {}) {
 		const verb = autoplay ? "load" : "cue";
@@ -3010,20 +3068,27 @@ var YouTubeView = class extends MediaView {
 		}
 	}
 	#src(info, { autoplay, index }) {
+		const view = {
+			fullscreen: this.#fullscreen,
+			controls: this.#controls
+		};
 		if (info instanceof VideoInfo) return this.#builder.buildVideoSrc(info.videoId, {
 			autoplay,
 			startSeconds: info.startSeconds,
-			mute: info.mute
+			mute: info.mute,
+			...view
 		});
 		if (info instanceof VideoListInfo) return this.#builder.buildVideoListSrc(info.videoIds, {
 			autoplay,
 			index,
-			mute: info.mute
+			mute: info.mute,
+			...view
 		});
 		if (info instanceof PlaylistInfo) return this.#builder.buildPlaylistSrc(info.playlistId, {
 			autoplay,
 			videoId: info.videoId,
-			mute: info.mute
+			mute: info.mute,
+			...view
 		});
 		throw new Error("Invalid operation: VideoInfo, VideoListInfo or PlaylistInfo expected.");
 	}
@@ -3105,12 +3170,13 @@ var YouTubeProvider = class extends MediaProvider {
 		if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 		return this.#infoParser.parseDefinition(definition);
 	}
-	createView({ iframe = null, fullscreen = true } = {}) {
+	createView({ iframe = null, fullscreen = true, controls = true } = {}) {
 		return new YouTubeView({
 			builder: this.#embedSrcBuilder,
-			createIframe: (src) => this.#iframes.create("youtube", fullscreen ? src : withYouTubeFsOff(src), { fullscreen }),
+			createIframe: (src) => this.#iframes.create("youtube", src, { fullscreen }),
 			iframe,
-			fullscreen
+			fullscreen,
+			controls
 		});
 	}
 };
@@ -3598,6 +3664,8 @@ var OkruIframeBridge = class {
 	}
 };
 // src/providers/okru/OkruView.js
+var CONTROLS_STYLE_ID = "lp-okru-controls-style";
+var CONTROLS_CSS = `iframe[data-lp-controls="off"]{pointer-events:none}`;
 /**
 * An Ok.ru iframe + its bridge. Ok.ru has no "load" command: loading = changing the src.
 * A list of videos is emulated here: the view moves through the ids and goes to the next one on `ended`.
@@ -3612,18 +3680,23 @@ var OkruView = class extends MediaView {
 	#items = [];
 	#index = 0;
 	#started = false;
+	#controls;
 	/**
 	* @param {OkruEmbedSrcBuilder} options.urlBuilder
 	* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
 	* @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
+	* @param {boolean} fullscreen
+	* @param {boolean} controls
 	*/
-	constructor({ urlBuilder, createIframe = null, iframe = null, fullscreen = true }) {
+	constructor({ urlBuilder, createIframe = null, iframe = null, fullscreen = true, controls = true }) {
 		super();
 		this.#urlBuilder = urlBuilder;
 		this.#createIframe = createIframe;
+		this.#controls = controls;
 		if (iframe) {
-			if (!fullscreen && restrictIframeFullscreen(iframe)) iframe.src = iframe.src;
-			this.#attach(iframe, false);
+			const reloaded = !fullscreen && restrictIframeFullscreen(iframe);
+			if (reloaded) iframe.src = iframe.src;
+			this.#attach(iframe, false, { loaded: !reloaded });
 		}
 	}
 	get canMute() {
@@ -3686,6 +3759,7 @@ var OkruView = class extends MediaView {
 		return true;
 	}
 	dispose() {
+		this.root?.removeAttribute("data-lp-controls");
 		this.#bridge?.disconnect();
 		this.#bridge = null;
 		this.#items = [];
@@ -3714,9 +3788,13 @@ var OkruView = class extends MediaView {
 			index
 		});
 	}
-	#attach(iframe, owned) {
+	#attach(iframe, owned, { loaded = false } = {}) {
+		if (!this.#controls) {
+			injectStyles(CONTROLS_STYLE_ID, CONTROLS_CSS);
+			iframe.setAttribute("data-lp-controls", "off");
+		}
 		this.setRoot(iframe, owned);
-		this.#bridge = new OkruIframeBridge(iframe);
+		this.#bridge = new OkruIframeBridge(iframe, { loaded });
 		this.#bridge.subscribe((e) => this.#onBridgeEvent(e), { types: [
 			OkruBridgeEvent.VideoPlay,
 			OkruBridgeEvent.VideoPause,
@@ -3794,12 +3872,13 @@ var OkruProvider = class extends MediaProvider {
 		if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 		return this.#infoParser.parseDefinition(definition);
 	}
-	createView({ iframe = null, fullscreen = true } = {}) {
+	createView({ iframe = null, fullscreen = true, controls = true } = {}) {
 		return new OkruView({
 			urlBuilder: this.#urlBuilder,
 			createIframe: (src) => this.#iframes.create("okru", src, { fullscreen }),
 			iframe,
-			fullscreen
+			fullscreen,
+			controls
 		});
 	}
 };
@@ -4060,14 +4139,14 @@ var YouTubeMetaResolver = class {
 		});
 	}
 };
-// src/ui/panel/GroupBySeason.js
-var SEASON_RE$1 = /\b(?:saison|season)\s*0*(\d{1,3})\b|\bs0*(\d{1,2})(?:\b|(?=e\d))/i;
+// src/ui/panel/groupBySeason.js
+var SEASON_RE = /\b(?:saison|season)\s*0*(\d{1,3})\b|\bs0*(\d{1,2})(?:\b|(?=e\d))/i;
 /**
 * Splits the items into seasons: [{ label, start, end }] (end exclusive), or null when grouping is useless.
 * @param {Array} items Items with `item.title`.
 * @param {number[]|null} counts Explicit number of items per season; when absent, "Season 2" / "S02E05" are read from the titles.
 */
-function groupBySeason$1(items, counts = null) {
+function groupBySeason(items, counts = null) {
 	const n = items.length;
 	if (counts?.length) {
 		const groups = [];
@@ -4090,7 +4169,7 @@ function groupBySeason$1(items, counts = null) {
 		return groups.length > 1 ? groups : null;
 	}
 	const seasons = items.map((item) => {
-		const match = SEASON_RE$1.exec(item.title ?? "");
+		const match = SEASON_RE.exec(item.title ?? "");
 		return match ? +(match[1] || match[2]) : null;
 	});
 	const first = seasons.find((season) => season !== null);
@@ -4625,7 +4704,7 @@ var PanelRenderer = class {
 			canClose: true
 		}));
 		const seasons = this.#options.seasons;
-		const groups = seasons === false ? null : groupBySeason$1(items, Array.isArray(seasons) ? seasons : null);
+		const groups = seasons === false ? null : groupBySeason(items, Array.isArray(seasons) ? seasons : null);
 		if (!groups) {
 			for (let index = 0; index < items.length; index++) scroll.appendChild(this.#renderItem(items, index));
 			return;
@@ -4938,7 +5017,7 @@ var LinkPlayer = class {
 	#events = new Emitter();
 	#initialized = /* @__PURE__ */ new WeakSet();
 	#detachers = /* @__PURE__ */ new Set();
-	constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
+	constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
 		this.#root = resolveScope(scope);
 		this.#isGlobal = this.#root === null;
 		this.#id = this.#isGlobal ? "lp-global" : `lp-${scopeLabel(scope, this.#root)}`;
@@ -4971,7 +5050,8 @@ var LinkPlayer = class {
 		this.#regionOptions = {
 			currentBehavior,
 			boundaryBehavior,
-			fullscreen: toFullscreenMode(fullscreen, "native")
+			fullscreen: toFullscreenMode(fullscreen, "native"),
+			controls
 		};
 		this.#panelOptions = {
 			panelOptions,
@@ -5121,7 +5201,8 @@ var LinkPlayer = class {
 		}
 		const host = frame.parentElement;
 		if (!host) throw new Error(`No parent element for ${describe(frame)} (detached from the DOM?)`);
-		const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id || `host:${uniqueId()}`);
+		host.id ||= `host:${uniqueId()}`;
+		const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id);
 		this.#catalog.bind(name, host).adopt(frame, provider.getInfoFromFrame(frame));
 	}
 	#init(region) {
@@ -5216,56 +5297,73 @@ var LoopBehavior = class {
 		else region.seekTo(0, { play: true });
 	}
 };
-// src/ui/panel/groupBySeason.js
-var SEASON_RE = /\b(?:saison|season)\s*0*(\d{1,3})\b|\bs0*(\d{1,2})(?:\b|(?=e\d))/i;
+// src/behaviors/PlayButtonBehavior.js
+var toList = (value) => value == null ? [] : value instanceof Element ? [value] : [...value];
 /**
-* Splits the items into seasons: [{ label, start, end }] (end exclusive), or null when grouping is useless.
-* @param {Array} items Items with `item.title`.
-* @param {number[]|null} counts Explicit number of items per season; when absent, "Season 2" / "S02E05" are read from the titles.
+* ROLE: a play / pause button for a region, kept in sync with the player.
+*
+* On each button it sets:
+*   data-state     "idle" (nothing played yet) | "playing" | "paused" | "ended"
+*   class          `playingClass` while playing (default "is-playing"; "" to disable)
+*   aria-label / title   `labels.play` or `labels.pause`
+*   disabled       while the region has no view to drive
+*
+*   region.use(new PlayButtonBehavior(document.querySelector("#play")));
+*
+* One instance per region (it keeps its region), any number of buttons.
 */
-function groupBySeason(items, counts = null) {
-	const n = items.length;
-	if (counts?.length) {
-		const groups = [];
-		let start = 0;
-		counts.forEach((count, i) => {
-			if (start < n) {
-				groups.push({
-					label: `Season ${i + 1}`,
-					start,
-					end: Math.min(start + count, n)
-				});
-				start += count;
-			}
-		});
-		if (start < n) groups.push({
-			label: "Other",
-			start,
-			end: n
-		});
-		return groups.length > 1 ? groups : null;
+var PlayButtonBehavior = class {
+	#elements;
+	#labels;
+	#playingClass;
+	#region = null;
+	#offs = [];
+	/** @param {Element|Iterable<Element>} elements  @param {{labels?: {play, pause}, playingClass?: string}} [options] */
+	constructor(elements, { labels = {}, playingClass = "is-playing" } = {}) {
+		this.#elements = toList(elements);
+		this.#labels = {
+			play: "Play",
+			pause: "Pause",
+			...labels
+		};
+		this.#playingClass = playingClass;
 	}
-	const seasons = items.map((item) => {
-		const match = SEASON_RE.exec(item.title ?? "");
-		return match ? +(match[1] || match[2]) : null;
-	});
-	const first = seasons.find((season) => season !== null);
-	if (first === void 0) return null;
-	let current = first > 1 ? 1 : null;
-	const groups = [];
-	seasons.forEach((season, i) => {
-		if (season !== null) current = season;
-		const last = groups[groups.length - 1];
-		if (last && last.key === current) last.end = i + 1;
-		else groups.push({
-			key: current,
-			label: current === null ? "Other" : `Season ${current}`,
-			start: i,
-			end: i + 1
-		});
-	});
-	return groups.length > 1 ? groups : null;
-}
-export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeDataApi, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
+	attach(region) {
+		this.#region = region;
+		const onClick = () => region.togglePlay();
+		for (const el of this.#elements) {
+			el.addEventListener("click", onClick);
+			this.#offs.push(() => el.removeEventListener("click", onClick));
+		}
+		this.#offs.push(region.on("state", () => this.#sync()), region.afterNavigate(() => this.#sync(), { immediate: true }));
+		this.#sync();
+	}
+	dispose() {
+		this.#offs.forEach((off) => off());
+		this.#offs.length = 0;
+		for (const el of this.#elements) {
+			el.removeAttribute("data-state");
+			el.removeAttribute("aria-label");
+			el.disabled = false;
+			if (this.#playingClass) el.classList.remove(this.#playingClass);
+		}
+		this.#region = null;
+	}
+	#sync() {
+		const region = this.#region;
+		if (!region) return;
+		const state = region.playerState ?? "idle";
+		const playing = state === "playing";
+		const label = playing ? this.#labels.pause : this.#labels.play;
+		for (const el of this.#elements) {
+			el.dataset.state = state;
+			el.disabled = !region.view;
+			el.setAttribute("aria-label", label);
+			el.title = label;
+			if (this.#playingClass) el.classList.toggle(this.#playingClass, playing);
+		}
+	}
+};
+export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlayButtonBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeDataApi, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
 
 //# sourceMappingURL=link-player.es.js.map

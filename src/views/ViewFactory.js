@@ -9,11 +9,10 @@ export class ViewFactory {
         this.#registry = registry;
     }
 
-    create(info, { fullscreen = true } = {}) {
-        return this.#registry.get(info.provider).createView({ fullscreen });
+    create(info, {fullscreen = true, controls = true} = {}) {
+        return this.#registry.get(info.provider).createView({fullscreen, controls});
     }
-
-    adopt(iframe, info, { fullscreen = true } = {}) {
-        return this.#registry.get(info.provider).createView({ iframe, fullscreen });
+    adopt(iframe, info, {fullscreen = true, controls = true} = {}) {
+        return this.#registry.get(info.provider).createView({iframe, fullscreen, controls});
     }
 }

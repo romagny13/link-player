@@ -1,7 +1,12 @@
 import {restrictIframeFullscreen} from "../../utils/fullscreen.js";
+import {injectStyles} from "../../utils/dom.js";
 import {MediaView} from "../../views/MediaView.js";
 import {VideoListInfo} from "../../models/VideoListInfo.js";
 import {OkruIframeBridge, OkruBridgeEvent} from "./OkruIframeBridge.js";
+
+const CONTROLS_STYLE_ID = "lp-okru-controls-style";
+// A rule, not an inline style: the panel writes iframe.style.pointerEvents while it is resized.
+const CONTROLS_CSS = `iframe[data-lp-controls="off"]{pointer-events:none}`;
 
 /**
  * An Ok.ru iframe + its bridge. Ok.ru has no "load" command: loading = changing the src.
@@ -18,20 +23,24 @@ export class OkruView extends MediaView {
     #items = [];
     #index = 0;
     #started = false;
+    #controls;
 
     /**
      * @param {OkruEmbedSrcBuilder} options.urlBuilder
      * @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
      * @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
+     * @param {boolean} fullscreen
+     * @param {boolean} controls
      */
-    constructor({ urlBuilder, createIframe = null, iframe = null, fullscreen = true }) {
+    constructor({urlBuilder, createIframe = null, iframe = null, fullscreen = true, controls = true}) {
         super();
         this.#urlBuilder = urlBuilder;
         this.#createIframe = createIframe;
+        this.#controls = controls;
         if (iframe) {
-            // a removed permission only applies at the next navigation of the iframe
-            if (!fullscreen && restrictIframeFullscreen(iframe)) iframe.src = iframe.src;
-            this.#attach(iframe, false);
+            const reloaded = !fullscreen && restrictIframeFullscreen(iframe);
+            if (reloaded) iframe.src = iframe.src;
+            this.#attach(iframe, false, { loaded: !reloaded });
         }
     }
 
@@ -97,6 +106,8 @@ export class OkruView extends MediaView {
     }
 
     dispose() {
+        // an adopted iframe stays in the page: give it back its pointer events
+        this.root?.removeAttribute("data-lp-controls");
         this.#bridge?.disconnect();
         this.#bridge = null;
         this.#items = [];
@@ -124,9 +135,13 @@ export class OkruView extends MediaView {
         if (this.#items.length > 1) this.emit({type: "itemChange", index});
     }
 
-    #attach(iframe, owned) {
+    #attach(iframe, owned, { loaded = false } = {}) {
+        if (!this.#controls) {
+            injectStyles(CONTROLS_STYLE_ID, CONTROLS_CSS);
+            iframe.setAttribute("data-lp-controls", "off");
+        }
         this.setRoot(iframe, owned);
-        this.#bridge = new OkruIframeBridge(iframe);
+        this.#bridge = new OkruIframeBridge(iframe, { loaded });
         this.#bridge.subscribe((e) => this.#onBridgeEvent(e), {
             types: [OkruBridgeEvent.VideoPlay, OkruBridgeEvent.VideoPause, OkruBridgeEvent.VideoEnded,
                 OkruBridgeEvent.MuteChange, OkruBridgeEvent.VolumeChange,

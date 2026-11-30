@@ -78,6 +78,7 @@ export class LinkPlayer {
                     currentBehavior = "toggle",
                     boundaryBehavior = "stop",
                     fullscreen = "native",
+                    controls = true,
                     scanEmbeds = true,
                     activeClass = "is-active",
                     activeWhenPlaying = false,
@@ -134,7 +135,12 @@ export class LinkPlayer {
             })
         });
 
-        this.#regionOptions = {currentBehavior, boundaryBehavior, fullscreen: toFullscreenMode(fullscreen, "native")};
+        this.#regionOptions = {
+            currentBehavior,
+            boundaryBehavior,
+            fullscreen: toFullscreenMode(fullscreen, "native"),
+            controls
+        };
         this.#panelOptions = {panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer};
 
         this.on("change", onChange);
@@ -324,8 +330,8 @@ export class LinkPlayer {
         const host = frame.parentElement;
         if (!host) throw new Error(`No parent element for ${describe(frame)} (detached from the DOM?)`);
 
-        // the parent of the iframe is its region element: it is named after its id / data-region
-        const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id || `host:${uniqueId()}`);
+        host.id ||= `host:${uniqueId()}`;
+        const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id);
         const region = this.#catalog.bind(name, host);
         region.adopt(frame, provider.getInfoFromFrame(frame));
     }

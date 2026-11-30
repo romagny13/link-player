@@ -3,6 +3,7 @@ import {Emitter} from "../utils/Emitter.js";
 import {claim, release} from "../utils/ownership.js";
 import {itemCountOf, toIndex} from "../utils/items.js";
 import {toFullscreenMode} from "../utils/fullscreen.js";
+import {toBoolean} from "../utils/helpers.js";
 
 /** Navigation params are a SNAPSHOT: later changes of the caller's object do not leak into the history. */
 const freezeParams = (params) => (params ? Object.freeze({...params}) : NO_PARAMS);
@@ -54,6 +55,7 @@ export class Region {
     #from = null;
     #sound = NO_SOUND;
     #fullscreen;
+    #controls;
     #clock = NO_CLOCK;
 
     /**
@@ -63,7 +65,15 @@ export class Region {
      * @param {"toggle"|"skip"|"playPause"} [options.currentBehavior] What activate() does on the info already shown.
      * @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
      */
-    constructor({name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native"}) {
+    constructor({
+                    name,
+                    adapter,
+                    views,
+                    currentBehavior = "toggle",
+                    boundaryBehavior = "stop",
+                    fullscreen = "native",
+                    controls = true
+                }) {
         if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause")
             throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
         if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop")
@@ -74,6 +84,7 @@ export class Region {
         this.#currentBehavior = currentBehavior;
         this.#boundary = boundaryBehavior;
         this.#fullscreen = toFullscreenMode(fullscreen, "native");
+        this.#controls = controls !== false;
     }
 
     // ───────── state ─────────
@@ -137,6 +148,12 @@ export class Region {
         } catch {
             return this.#fullscreen; // an invalid attribute is ignored
         }
+    }
+
+    /** The data-controls of the region element wins over the option. */
+    get controlsEnabled() {
+        const v = this.#element?.dataset?.controls;
+        return v === undefined || v === "" ? this.#controls : toBoolean(v) || v === "";
     }
 
     get time() {
@@ -327,7 +344,7 @@ export class Region {
         if (this.isCurrent(key) && this.#view) {
             if (this.#currentBehavior === "skip") return false;
             if (this.#currentBehavior === "playPause") {
-                this.#playerState === "playing" ? this.pause() : this.play();
+                this.togglePlay();
                 return true;
             }
             if (this.#currentBehavior === "toggle") {
@@ -381,6 +398,13 @@ export class Region {
 
     // ───────── controls (on the view) ─────────
 
+    /** Plays when not playing, pauses when playing. @returns {boolean} false when there is no view to drive. */
+    togglePlay() {
+        if (!this.#view) return false;
+        this.#playerState === "playing" ? this.pause() : this.play();
+        return true;
+    }
+
     play() {
         if (!this.#view) return;
         this.#view.play();
@@ -429,7 +453,9 @@ export class Region {
         this.#view?.setVolume(Math.min(1, Math.max(0, Number(volume) || 0)));
     }
 
-    command(name, args = null) { return this.#view?.command(name, args) ?? false; }
+    command(name, args = null) {
+        return this.#view?.command(name, args) ?? false;
+    }
 
     dispose() {
         this.detach();
@@ -442,7 +468,7 @@ export class Region {
     // ───────── internals ─────────
 
     #viewOptions() {
-        return {fullscreen: this.fullscreenMode === "native"};
+        return {fullscreen: this.fullscreenMode === "native", controls: this.controlsEnabled};
     }
 
     #need(key) {

@@ -38,6 +38,7 @@ export { MuteBehavior } from "./behaviors/MuteBehavior.js";
 export { PanelBehavior } from "./behaviors/PanelBehavior.js";
 export { PersistenceBehavior } from "./behaviors/PersistenceBehavior.js";
 export { LoopBehavior } from "./behaviors/LoopBehavior.js";
+export { PlayButtonBehavior } from "./behaviors/PlayButtonBehavior.js";
 
 // ── Metadata ──
 export { MetaService } from "./meta/MetaService.js";

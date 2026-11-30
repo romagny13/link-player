@@ -517,6 +517,52 @@ describe("adopted iframe", () => {
     });
 });
 
+describe("controls", () => {
+    it("leaves the iframe interactive by default", () => {
+        const {view} = makeView();
+        view.load(single());
+
+        expect(view.root.hasAttribute("data-lp-controls")).toBe(false);
+    });
+
+    it("controls: false marks a created iframe", () => {
+        const {view} = makeView({controls: false});
+        view.load(single());
+
+        expect(view.root.getAttribute("data-lp-controls")).toBe("off");
+    });
+
+    it("controls: false marks an adopted iframe", () => {
+        const {iframe} = adoptable();
+        makeView({iframe, controls: false});
+
+        expect(iframe.getAttribute("data-lp-controls")).toBe("off");
+    });
+
+    it("injects the rule once", () => {
+        makeView({controls: false}).view.load(single());
+        makeView({controls: false}).view.load(single());
+
+        expect(document.querySelectorAll("#lp-okru-controls-style")).toHaveLength(1);
+    });
+
+    it("dispose() gives an adopted iframe its pointer events back", () => {
+        const {iframe} = adoptable();
+        const {view} = makeView({iframe, controls: false});
+
+        view.dispose();
+
+        expect(iframe.hasAttribute("data-lp-controls")).toBe(false);
+    });
+
+    it("does not touch the iframe when the controls are on", () => {
+        const {iframe} = adoptable();
+        makeView({iframe, controls: true});
+
+        expect(iframe.hasAttribute("data-lp-controls")).toBe(false);
+    });
+});
+
 /* ------------------------------------------------------------------ */
 /* dispose                                                             */
 /* ------------------------------------------------------------------ */

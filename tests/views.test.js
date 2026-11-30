@@ -280,7 +280,10 @@ describe("IframeFactory", () => {
 describe("MediaView", () => {
     class TestView extends MediaView {
         playAtCalls = [];
-        playAt(index) { this.playAtCalls.push(index); }
+
+        playAt(index) {
+            this.playAtCalls.push(index);
+        }
     }
 
     it("has neutral defaults", () => {
@@ -412,8 +415,8 @@ describe("ViewFactory", () => {
         const view = factory.create({provider: "fake"});
 
         expect(registry.get).toHaveBeenCalledWith("fake");
-        expect(provider.createView).toHaveBeenCalledWith({"fullscreen": true});
-        expect(view).toEqual({provider: "fake", options: {"fullscreen": true}});
+        expect(provider.createView).toHaveBeenCalledWith({"controls": true, "fullscreen": true});
+        expect(view).toEqual({provider: "fake", options: {"controls": true,"fullscreen": true}});
     });
 
     it("adopt() asks the provider for a view that adopts the iframe", () => {
@@ -423,7 +426,7 @@ describe("ViewFactory", () => {
 
         const view = factory.adopt(iframe, {provider: "fake"});
 
-        expect(provider.createView).toHaveBeenCalledWith({"fullscreen": true, iframe});
+        expect(provider.createView).toHaveBeenCalledWith({"controls": true, "fullscreen": true, iframe});
         expect(view.options.iframe).toBe(iframe);
     });
 

@@ -122,6 +122,19 @@
             display: block;
             margin: .5rem 0;
         }
+
+        [data-play-toggle] {
+            min-width: 6.5rem;           /* "Play" and "Pause" must not make the bar jump */
+            text-align: center;
+        }
+
+        [data-play-toggle]::before {
+            content: "▶ Play";
+        }
+
+        [data-play-toggle][data-state="playing"]::before {
+            content: "⏸ Pause";
+        }
     </style>
 </head>
 <body>
@@ -629,7 +642,8 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
     <section id="sec-ctl">
         <h2>11 · Player controls: play, pause, seek, sound</h2>
         <p>
-            Basic commands from your own buttons: <code>region.play()</code>, <code>pause()</code>,
+            Basic commands from your own buttons: <code>region.togglePlay()</code> (wired by <code>PlayButtonBehavior</code>, which also keeps the
+            button label and state in sync),
             <code>seekTo()</code>, <code>mute()</code>, <code>unmute()</code>, <code>toggleMute()</code> and
             <code>setVolume()</code>. The status line comes from the <code>state</code>, <code>sound</code> and
             <code>time</code> events. A button is greyed out when the view cannot do it
@@ -667,6 +681,7 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
 
 <script type="module">
     import {LinkPlayer} from "../src/LinkPlayer.js";
+    import {PlayButtonBehavior} from "../src/behaviors/PlayButtonBehavior.js";
 
     const $ = (sel, root = document) => root.querySelector(sel);
     const OKRU_BASE = "https://okru-embed.vercel.app/";
@@ -834,8 +849,14 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
         const keepState = () => ({play: region.playerState === "playing"});   // seeking must not start a paused video
         const seekBy = (delta) => () => region.seekTo(Math.max(0, (region.time ?? 0) + delta), keepState());
 
-        add("▶ Play", "region.play()", () => region.play(), hasView);
-        add("⏸ Pause", "region.pause()", () => region.pause(), hasView);
+        // play / pause: ONE button, kept in sync by PlayButtonBehavior
+        // (data-state, class is-playing, aria-label / title, disabled without a view)
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.dataset.playToggle = "";
+        host.append(toggle);
+        region.use(new PlayButtonBehavior(toggle));
+
         add("⏮ Start", "region.seekTo(0)", () => region.seekTo(0, keepState()), hasView);
         add("⏪ −10 s", "region.seekTo(time − 10)", seekBy(-10), canSeek);
         add("+10 s ⏩", "region.seekTo(time + 10)", seekBy(10), canSeek);
@@ -1131,7 +1152,7 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
     });
 
     // ═══════════ 11. PLAYER CONTROLS (scoped: before the global one) ═══════════
-    const lpCtl = new LinkPlayer({scope: "sec-ctl", tooltip: false, ...base("11-ctl")});
+    const lpCtl = new LinkPlayer({scope: "sec-ctl", tooltip: false,controls:false, ...base("11-ctl")});
     track(lpCtl, "player-ctl-yt", "player-ctl-ok");
     lpCtl.on("sound", (e) => log("11-ctl", "sound", `${e.region.name} · muted=${e.muted} · volume=${e.volume ?? "?"}`));
 

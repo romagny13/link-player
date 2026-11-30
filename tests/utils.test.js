@@ -668,27 +668,4 @@ describe("fullscreen.js", () => {
             await expect(leaveFullscreen()).resolves.toBeUndefined();
         });
     });
-
-    describe("withYouTubeFsOff", () => {
-        it("ajoute fs=0", () => {
-            const out = new URL(withYouTubeFsOff("https://www.youtube.com/embed/abc"));
-            expect(out.searchParams.get("fs")).toBe("0");
-            expect(out.pathname).toBe("/embed/abc");
-        });
-
-        it("remplace un fs existant et conserve les autres paramètres", () => {
-            const out = new URL(withYouTubeFsOff("https://www.youtube.com/embed/abc?fs=1&rel=0"));
-            expect(out.searchParams.getAll("fs")).toEqual(["0"]);
-            expect(out.searchParams.get("rel")).toBe("0");
-        });
-
-        it("résout une URL relative par rapport à location.href", () => {
-            const out = withYouTubeFsOff("/embed/abc");
-            expect(out).toBe(new URL("/embed/abc?fs=0", location.href).href);
-        });
-
-        it("retourne la source telle quelle si l'URL est invalide", () => {
-            expect(withYouTubeFsOff("http://")).toBe("http://");
-        });
-    });
 });

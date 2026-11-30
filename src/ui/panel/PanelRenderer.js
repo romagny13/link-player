@@ -1,5 +1,5 @@
 import {injectStyles} from "../../utils/dom.js";
-import {groupBySeason} from "./GroupBySeason.js";
+import {groupBySeason} from "./groupBySeason.js";
 import {GroupRenderer} from "./GroupRenderer.js";
 import {HeaderRenderer} from "./HeaderRenderer.js";
 import {ToggleRenderer} from "./ToggleRenderer.js";

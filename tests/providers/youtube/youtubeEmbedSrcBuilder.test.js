@@ -1,150 +1,437 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { YouTubeEmbedSrcBuilder } from "../../../src/providers/youtube/YouTubeEmbedSrcBuilder.js";
+import {afterEach, describe, expect, it, vi} from "vitest";
+import {YouTubeEmbedSrcBuilder} from "../../../src/providers/youtube/YouTubeEmbedSrcBuilder.js";
 
-afterEach(() => vi.unstubAllGlobals());
-
-/** Découpe une URL en { base, params } pour des assertions indépendantes de l'ordre. */
-const parse = (src) => {
-    const u = new URL(src);
-    return { base: u.origin + u.pathname, params: Object.fromEntries(u.searchParams) };
-};
+const ORIGIN = "https://example.com";
 const BASE = "https://www.youtube.com/embed";
-const ORIGIN = "https://site.test";
 
-describe("YouTubeEmbedSrcBuilder : constructeur", () => {
-    it("enablejsapi faux par défaut, converti en booléen", () => {
-        expect(new YouTubeEmbedSrcBuilder({ origin: null }).enablejsapi).toBe(false);
-        expect(new YouTubeEmbedSrcBuilder({ enablejsapi: 1, origin: null }).enablejsapi).toBe(true);
+const params = (src) => new URL(src).searchParams;
+const pathOf = (src) => new URL(src).pathname;
+
+/** A builder with the JS API on (what YouTubeProvider uses). */
+const withApi = () => new YouTubeEmbedSrcBuilder({enablejsapi: true, origin: ORIGIN});
+/** A builder that adds nothing of its own: only what a call asks for ends up in the url. */
+const bare = () => new YouTubeEmbedSrcBuilder({origin: null});
+
+afterEach(() => {
+    vi.unstubAllGlobals();
+});
+
+/* ------------------------------------------------------------------ */
+/* Constructor                                                         */
+/* ------------------------------------------------------------------ */
+
+describe("constructor", () => {
+    it("has the JS API off by default", () => {
+        expect(new YouTubeEmbedSrcBuilder({origin: null}).enablejsapi).toBe(false);
     });
 
-    it("origin : valeur donnée", () => {
-        expect(new YouTubeEmbedSrcBuilder({ origin: ORIGIN }).origin).toBe(ORIGIN);
+    it("coerces enablejsapi to a boolean", () => {
+        expect(new YouTubeEmbedSrcBuilder({enablejsapi: 1}).enablejsapi).toBe(true);
+        expect(new YouTubeEmbedSrcBuilder({enablejsapi: ""}).enablejsapi).toBe(false);
     });
 
-    it("origin : null, vide ou 'null' (page sandboxée) → null", () => {
-        for (const origin of [null, "", "null"]) {
-            expect(new YouTubeEmbedSrcBuilder({ origin }).origin).toBeNull();
-        }
+    it("keeps the origin it is given", () => {
+        expect(new YouTubeEmbedSrcBuilder({origin: ORIGIN}).origin).toBe(ORIGIN);
     });
 
-    it("origin par défaut : location.origin de la page", () => {
-        vi.stubGlobal("location", { origin: "https://page.test" });
+    it("defaults the origin to the one of the page", () => {
+        vi.stubGlobal("location", {origin: "https://page.test"});
+
         expect(new YouTubeEmbedSrcBuilder().origin).toBe("https://page.test");
     });
 
-    it("origin par défaut : null sans location", () => {
+    it("has no origin outside a page", () => {
         vi.stubGlobal("location", undefined);
+
         expect(new YouTubeEmbedSrcBuilder().origin).toBeNull();
     });
-});
 
-describe("YouTubeEmbedSrcBuilder.buildVideoSrc", () => {
-    const b = new YouTubeEmbedSrcBuilder({ enablejsapi: true, origin: ORIGIN });
-
-    it("exige un videoId", () => {
-        expect(() => b.buildVideoSrc()).toThrow(TypeError);
-        expect(() => b.buildVideoSrc("")).toThrow(/videoId is required/);
+    it.each([
+        ["the string 'null' (file:// pages)", "null"],
+        ["an empty string", ""],
+        ["null", null]
+    ])("treats %s as no origin", (_, origin) => {
+        expect(new YouTubeEmbedSrcBuilder({origin}).origin).toBeNull();
     });
 
-    it("URL exacte avec tous les paramètres (ordre : jsapi, origin, autoplay, mute, start)", () => {
-        expect(b.buildVideoSrc("abc", { autoplay: true, mute: true, startSeconds: 90 }))
-            .toBe(`${BASE}/abc?enablejsapi=1&origin=https%3A%2F%2Fsite.test&autoplay=1&mute=1&start=90`);
-    });
-
-    it("sans option : seulement enablejsapi et origin", () => {
-        expect(parse(b.buildVideoSrc("abc"))).toEqual({ base: `${BASE}/abc`, params: { enablejsapi: "1", origin: ORIGIN } });
-    });
-
-    it("enablejsapi faux : ni enablejsapi ni origin, même avec une origine", () => {
-        const plain = new YouTubeEmbedSrcBuilder({ origin: ORIGIN });
-        expect(plain.buildVideoSrc("abc")).toBe(`${BASE}/abc`);
-        expect(plain.buildVideoSrc("abc", { autoplay: true })).toBe(`${BASE}/abc?autoplay=1`);
-    });
-
-    it("enablejsapi sans origine : pas de paramètre origin", () => {
-        const noOrigin = new YouTubeEmbedSrcBuilder({ enablejsapi: true, origin: null });
-        expect(parse(noOrigin.buildVideoSrc("abc")).params).toEqual({ enablejsapi: "1" });
-    });
-
-    it("autoplay et mute faux ou absents : pas de paramètre", () => {
-        const { params } = parse(b.buildVideoSrc("abc", { autoplay: false, mute: false }));
-        expect(params).not.toHaveProperty("autoplay");
-        expect(params).not.toHaveProperty("mute");
-    });
-
-    it("start : arrondi à l'entier inférieur, ignoré si <= 0 ou absent", () => {
-        expect(parse(b.buildVideoSrc("abc", { startSeconds: 90.9 })).params.start).toBe("90");
-        for (const startSeconds of [0, -5, undefined, null]) {
-            expect(parse(b.buildVideoSrc("abc", { startSeconds })).params).not.toHaveProperty("start");
-        }
-    });
-
-    it("l'id est encodé dans le chemin ; un id YouTube commençant par '-' reste intact", () => {
-        expect(b.buildVideoSrc("-xiF9YIIUk4")).toContain(`${BASE}/-xiF9YIIUk4?`);
-        expect(parse(b.buildVideoSrc("a b/c")).base).toBe(`${BASE}/a%20b%2Fc`);
+    it("works without any argument", () => {
+        expect(() => new YouTubeEmbedSrcBuilder()).not.toThrow();
     });
 });
 
-describe("YouTubeEmbedSrcBuilder.buildVideoListSrc", () => {
-    const b = new YouTubeEmbedSrcBuilder({ enablejsapi: true, origin: ORIGIN });
+/* ------------------------------------------------------------------ */
+/* buildVideoSrc                                                       */
+/* ------------------------------------------------------------------ */
 
-    it("exige un tableau non vide", () => {
-        expect(() => b.buildVideoListSrc()).toThrow(TypeError);
-        expect(() => b.buildVideoListSrc([])).toThrow(/non-empty array/);
-        expect(() => b.buildVideoListSrc("a,b")).toThrow(TypeError);
+describe("buildVideoSrc()", () => {
+    it("puts the id in the path and nothing else when there is nothing to say", () => {
+        expect(bare().buildVideoSrc("abcdefghijk")).toBe(`${BASE}/abcdefghijk`);
     });
 
-    it("le chemin porte la 1re vidéo, playlist= la liste complète", () => {
-        const { base, params } = parse(b.buildVideoListSrc(["z2sv_RsNwM4", "-xiF9YIIUk4"]));
-        expect(base).toBe(`${BASE}/z2sv_RsNwM4`);
-        expect(params.playlist).toBe("z2sv_RsNwM4,-xiF9YIIUk4");
+    it("adds enablejsapi and origin when the JS API is on", () => {
+        expect(withApi().buildVideoSrc("abc"))
+            .toBe(`${BASE}/abc?enablejsapi=1&origin=${encodeURIComponent(ORIGIN)}`);
     });
 
-    it("playlist= est ajouté en dernier ; la virgule est encodée", () => {
-        expect(b.buildVideoListSrc(["a", "b"], { autoplay: true }))
-            .toBe(`${BASE}/a?enablejsapi=1&origin=https%3A%2F%2Fsite.test&autoplay=1&playlist=a%2Cb`);
+    it("adds enablejsapi without origin when the page has none", () => {
+        const builder = new YouTubeEmbedSrcBuilder({enablejsapi: true, origin: null});
+
+        const p = params(builder.buildVideoSrc("abc"));
+
+        expect(p.get("enablejsapi")).toBe("1");
+        expect(p.has("origin")).toBe(false);
     });
 
-    it("autoplay, mute et start (de la liste) comme pour une vidéo", () => {
-        const { params } = parse(b.buildVideoListSrc(["a", "b"], { autoplay: true, mute: true, startSeconds: 30 }));
-        expect(params).toMatchObject({ autoplay: "1", mute: "1", start: "30" });
+    it("adds no origin when the JS API is off, even if the page has one", () => {
+        const builder = new YouTubeEmbedSrcBuilder({origin: ORIGIN});
+
+        expect(params(builder.buildVideoSrc("abc")).has("origin")).toBe(false);
     });
 
-    it("index n'est pas mis dans l'URL (il est appliqué ensuite par commande du player)", () => {
-        expect(parse(b.buildVideoListSrc(["a", "b"], { index: 1 })).params).not.toHaveProperty("index");
+    it("encodes the id in the path", () => {
+        expect(pathOf(bare().buildVideoSrc("a/b c"))).toBe("/embed/a%2Fb%20c");
     });
 
-    it("une liste d'un seul id fonctionne", () => {
-        expect(parse(b.buildVideoListSrc(["a"])).params.playlist).toBe("a");
+    it.each([undefined, null, ""])("throws a TypeError for the id %j", (id) => {
+        expect(() => bare().buildVideoSrc(id)).toThrow(TypeError);
+        expect(() => bare().buildVideoSrc(id)).toThrow(/videoId is required/);
+    });
+
+    it("adds autoplay=1 only when asked", () => {
+        expect(params(bare().buildVideoSrc("abc", {autoplay: true})).get("autoplay")).toBe("1");
+        expect(params(bare().buildVideoSrc("abc", {autoplay: false})).has("autoplay")).toBe(false);
+        expect(params(bare().buildVideoSrc("abc")).has("autoplay")).toBe(false);
+    });
+
+    it("adds mute=1 only when asked", () => {
+        expect(params(bare().buildVideoSrc("abc", {mute: true})).get("mute")).toBe("1");
+        expect(params(bare().buildVideoSrc("abc", {mute: false})).has("mute")).toBe(false);
+        expect(params(bare().buildVideoSrc("abc")).has("mute")).toBe(false);
+    });
+
+    it("adds start in whole seconds", () => {
+        expect(params(bare().buildVideoSrc("abc", {startSeconds: 90})).get("start")).toBe("90");
+        expect(params(bare().buildVideoSrc("abc", {startSeconds: 90.9})).get("start")).toBe("90");
+    });
+
+    it.each([0, -5, undefined, null, NaN])("adds no start for %j", (startSeconds) => {
+        expect(params(bare().buildVideoSrc("abc", {startSeconds})).has("start")).toBe(false);
+    });
+
+    it("keeps a stable order: api, origin, autoplay, mute, start, then the region's wishes", () => {
+        const src = withApi().buildVideoSrc("abc", {
+            autoplay: true, mute: true, startSeconds: 30, fullscreen: false, controls: false
+        });
+
+        expect([...params(src).keys()])
+            .toEqual(["enablejsapi", "origin", "autoplay", "mute", "start", "fs", "controls", "disablekb"]);
     });
 });
 
-describe("YouTubeEmbedSrcBuilder.buildPlaylistSrc", () => {
-    const b = new YouTubeEmbedSrcBuilder({ enablejsapi: true, origin: ORIGIN });
+/* ------------------------------------------------------------------ */
+/* buildVideoListSrc                                                   */
+/* ------------------------------------------------------------------ */
 
-    it("exige un playlistId", () => {
-        expect(() => b.buildPlaylistSrc()).toThrow(TypeError);
-        expect(() => b.buildPlaylistSrc("")).toThrow(/playlistId is required/);
+describe("buildVideoListSrc()", () => {
+    const ids = ["id000000001", "id000000002", "id000000003"];
+
+    it("uses the first id as the path and lists them all in `playlist`", () => {
+        const src = bare().buildVideoListSrc(ids);
+
+        expect(pathOf(src)).toBe("/embed/id000000001");
+        expect(params(src).get("playlist")).toBe(ids.join(","));
     });
 
-    it("sans vidéo de départ : chemin videoseries", () => {
-        const { base, params } = parse(b.buildPlaylistSrc("PLYALQE76y6LQ"));
-        expect(base).toBe(`${BASE}/videoseries`);
-        expect(params.list).toBe("PLYALQE76y6LQ");
+    it("lists a single id too", () => {
+        const src = bare().buildVideoListSrc(["only0000001"]);
+
+        expect(pathOf(src)).toBe("/embed/only0000001");
+        expect(params(src).get("playlist")).toBe("only0000001");
     });
 
-    it("avec vidéo de départ : son id dans le chemin", () => {
-        expect(parse(b.buildPlaylistSrc("PL1", { videoId: "s11CNT_hQTg" })).base).toBe(`${BASE}/s11CNT_hQTg`);
+    it("puts `playlist` after the common parameters", () => {
+        const src = withApi().buildVideoListSrc(ids, {autoplay: true, startSeconds: 10});
+
+        expect([...params(src).keys()]).toEqual(["enablejsapi", "origin", "autoplay", "start", "playlist"]);
     });
 
-    it("list= est ajouté en dernier", () => {
-        expect(b.buildPlaylistSrc("PL1", { autoplay: true, mute: true }))
-            .toBe(`${BASE}/videoseries?enablejsapi=1&origin=https%3A%2F%2Fsite.test&autoplay=1&mute=1&list=PL1`);
+    it("does not put the index in the url (the view moves to it by command)", () => {
+        expect(params(bare().buildVideoListSrc(ids, {index: 2})).has("index")).toBe(false);
     });
 
-    it("ne prend pas de start (ni d'index)", () => {
-        const { params } = parse(b.buildPlaylistSrc("PL1", { startSeconds: 30, index: 2 }));
-        expect(params).not.toHaveProperty("start");
-        expect(params).not.toHaveProperty("index");
+    it("adds autoplay, mute and start like a single video", () => {
+        const p = params(bare().buildVideoListSrc(ids, {autoplay: true, mute: true, startSeconds: 45}));
+
+        expect(p.get("autoplay")).toBe("1");
+        expect(p.get("mute")).toBe("1");
+        expect(p.get("start")).toBe("45");
+    });
+
+    it("encodes the first id in the path", () => {
+        expect(pathOf(bare().buildVideoListSrc(["a/b", "c"]))).toBe("/embed/a%2Fb");
+    });
+
+    it.each([
+        ["undefined", undefined],
+        ["null", null],
+        ["a string", "abc"],
+        ["an empty array", []]
+    ])("throws a TypeError for %s", (_, value) => {
+        expect(() => bare().buildVideoListSrc(value)).toThrow(TypeError);
+        expect(() => bare().buildVideoListSrc(value)).toThrow(/non-empty array/);
+    });
+});
+
+/* ------------------------------------------------------------------ */
+/* buildPlaylistSrc                                                    */
+/* ------------------------------------------------------------------ */
+
+describe("buildPlaylistSrc()", () => {
+    it("uses `videoseries` in the path without a starting video", () => {
+        const src = bare().buildPlaylistSrc("PL123");
+
+        expect(pathOf(src)).toBe("/embed/videoseries");
+        expect(params(src).get("list")).toBe("PL123");
+    });
+
+    it("uses the starting video as the path", () => {
+        const src = bare().buildPlaylistSrc("PL123", {videoId: "start000001"});
+
+        expect(pathOf(src)).toBe("/embed/start000001");
+        expect(params(src).get("list")).toBe("PL123");
+    });
+
+    it("encodes the playlist id and the video id", () => {
+        const src = bare().buildPlaylistSrc("PL 1&2", {videoId: "a/b"});
+
+        expect(pathOf(src)).toBe("/embed/a%2Fb");
+        expect(params(src).get("list")).toBe("PL 1&2");
+    });
+
+    it("puts `list` after the common parameters", () => {
+        const src = withApi().buildPlaylistSrc("PL123", {autoplay: true, mute: true});
+
+        expect([...params(src).keys()]).toEqual(["enablejsapi", "origin", "autoplay", "mute", "list"]);
+    });
+
+    it("adds autoplay and mute", () => {
+        const p = params(bare().buildPlaylistSrc("PL123", {autoplay: true, mute: true}));
+
+        expect(p.get("autoplay")).toBe("1");
+        expect(p.get("mute")).toBe("1");
+    });
+
+    it("has no start parameter: a playlist is not started at a time", () => {
+        expect(params(bare().buildPlaylistSrc("PL123", {startSeconds: 60})).has("start")).toBe(false);
+    });
+
+    it.each([undefined, null, ""])("throws a TypeError for the playlist id %j", (id) => {
+        expect(() => bare().buildPlaylistSrc(id)).toThrow(TypeError);
+        expect(() => bare().buildPlaylistSrc(id)).toThrow(/playlistId is required/);
+    });
+});
+
+/* ------------------------------------------------------------------ */
+/* What a region asks of the embed: fullscreen and controls            */
+/* ------------------------------------------------------------------ */
+
+const builds = [
+    ["buildVideoSrc", (options) => withApi().buildVideoSrc("abcdefghijk", options)],
+    ["buildVideoListSrc", (options) => withApi().buildVideoListSrc(["abcdefghijk", "lmnopqrstuv"], options)],
+    ["buildPlaylistSrc", (options) => withApi().buildPlaylistSrc("PL123", options)]
+];
+
+describe.each(builds)("%s: fullscreen and controls", (_, build) => {
+    it("adds nothing by default", () => {
+        const p = params(build());
+
+        expect(p.has("fs")).toBe(false);
+        expect(p.has("controls")).toBe(false);
+        expect(p.has("disablekb")).toBe(false);
+    });
+
+    it("adds nothing when both are explicitly on", () => {
+        const p = params(build({fullscreen: true, controls: true}));
+
+        expect(p.has("fs")).toBe(false);
+        expect(p.has("controls")).toBe(false);
+        expect(p.has("disablekb")).toBe(false);
+    });
+
+    it("fullscreen: false adds fs=0 and nothing about the controls", () => {
+        const p = params(build({fullscreen: false}));
+
+        expect(p.get("fs")).toBe("0");
+        expect(p.has("controls")).toBe(false);
+        expect(p.has("disablekb")).toBe(false);
+    });
+
+    it("controls: false adds controls=0 and disablekb=1 and nothing about fullscreen", () => {
+        const p = params(build({controls: false}));
+
+        expect(p.get("controls")).toBe("0");
+        expect(p.get("disablekb")).toBe("1");
+        expect(p.has("fs")).toBe(false);
+    });
+
+    it("both off add all three parameters", () => {
+        const p = params(build({fullscreen: false, controls: false}));
+
+        expect(p.get("fs")).toBe("0");
+        expect(p.get("controls")).toBe("0");
+        expect(p.get("disablekb")).toBe("1");
+    });
+
+    it("keeps the other parameters", () => {
+        const p = params(build({autoplay: true, mute: true, fullscreen: false, controls: false}));
+
+        expect(p.get("autoplay")).toBe("1");
+        expect(p.get("mute")).toBe("1");
+        expect(p.get("enablejsapi")).toBe("1");
+        expect(p.get("origin")).toBe(ORIGIN);
+    });
+});
+
+describe("one builder, several regions", () => {
+    it("a call never leaks its fullscreen / controls into the next one", () => {
+        const builder = withApi();
+
+        const hidden = builder.buildVideoSrc("abc", {fullscreen: false, controls: false});
+        const normal = builder.buildVideoSrc("abc");
+
+        expect(params(hidden).get("controls")).toBe("0");
+        expect(params(normal).has("controls")).toBe(false);
+        expect(params(normal).has("fs")).toBe(false);
+    });
+});
+
+/* ------------------------------------------------------------------ */
+/* prepareAdopted                                                      */
+/* ------------------------------------------------------------------ */
+
+describe("prepareAdopted()", () => {
+    const embed = `${BASE}/abcdefghijk`;
+    const ready = `${embed}?enablejsapi=1&origin=${encodeURIComponent(ORIGIN)}`;
+
+    it("adds enablejsapi and origin to a bare embed", () => {
+        const {src, changed} = withApi().prepareAdopted(embed);
+
+        expect(changed).toBe(true);
+        expect(params(src).get("enablejsapi")).toBe("1");
+        expect(params(src).get("origin")).toBe(ORIGIN);
+    });
+
+    it("always asks for the JS API, even when the builder was made without it", () => {
+        const builder = new YouTubeEmbedSrcBuilder({origin: ORIGIN});
+
+        const {src, changed} = builder.prepareAdopted(embed);
+
+        expect(changed).toBe(true);
+        expect(params(src).get("enablejsapi")).toBe("1");
+    });
+
+    it("adds no origin when the page has none", () => {
+        const {src} = bare().prepareAdopted(embed);
+
+        expect(params(src).get("enablejsapi")).toBe("1");
+        expect(params(src).has("origin")).toBe(false);
+    });
+
+    it("reports no change when everything is already there", () => {
+        const result = withApi().prepareAdopted(ready);
+
+        expect(result.changed).toBe(false);
+        expect(params(result.src).get("enablejsapi")).toBe("1");
+        expect(params(result.src).get("origin")).toBe(ORIGIN);
+    });
+
+    it("reports a change when only the origin is missing", () => {
+        expect(withApi().prepareAdopted(`${embed}?enablejsapi=1`).changed).toBe(true);
+    });
+
+    it("replaces a wrong origin", () => {
+        const {src, changed} = withApi().prepareAdopted(`${ready.split("&origin")[0]}&origin=https%3A%2F%2Fother.test`);
+
+        expect(changed).toBe(true);
+        expect(params(src).get("origin")).toBe(ORIGIN);
+    });
+
+    it("replaces enablejsapi=0", () => {
+        const {src, changed} = withApi().prepareAdopted(`${embed}?enablejsapi=0`);
+
+        expect(changed).toBe(true);
+        expect(params(src).get("enablejsapi")).toBe("1");
+    });
+
+    it("keeps the other parameters, the path and the hash", () => {
+        const {src} = withApi().prepareAdopted(`${BASE}/abcdefghijk?list=PL123&start=30#t`);
+
+        const url = new URL(src);
+        expect(url.pathname).toBe("/embed/abcdefghijk");
+        expect(url.searchParams.get("list")).toBe("PL123");
+        expect(url.searchParams.get("start")).toBe("30");
+        expect(url.hash).toBe("#t");
+    });
+
+    it("adds fs=0 when fullscreen is off", () => {
+        const {src, changed} = withApi().prepareAdopted(ready, {fullscreen: false});
+
+        expect(changed).toBe(true);
+        expect(params(src).get("fs")).toBe("0");
+        expect(params(src).has("controls")).toBe(false);
+    });
+
+    it("adds controls=0 and disablekb=1 when the controls are off", () => {
+        const {src, changed} = withApi().prepareAdopted(ready, {controls: false});
+
+        expect(changed).toBe(true);
+        expect(params(src).get("controls")).toBe("0");
+        expect(params(src).get("disablekb")).toBe("1");
+        expect(params(src).has("fs")).toBe(false);
+    });
+
+    it("asks for everything in a single change (one reload)", () => {
+        const {src, changed} = withApi().prepareAdopted(embed, {fullscreen: false, controls: false});
+
+        const p = params(src);
+        expect(changed).toBe(true);
+        expect([p.get("enablejsapi"), p.get("origin"), p.get("fs"), p.get("controls"), p.get("disablekb")])
+            .toEqual(["1", ORIGIN, "0", "0", "1"]);
+    });
+
+    it("does not change anything the second time", () => {
+        const options = {fullscreen: false, controls: false};
+        const first = withApi().prepareAdopted(embed, options);
+
+        const second = withApi().prepareAdopted(first.src, options);
+
+        expect(second.changed).toBe(false);
+        expect(second.src).toBe(first.src);
+    });
+
+    it("does not remove fs=0 or controls=0 when the region now allows them", () => {
+        const url = `${ready}&fs=0&controls=0&disablekb=1`;
+
+        const {src, changed} = withApi().prepareAdopted(url, {fullscreen: true, controls: true});
+
+        expect(changed).toBe(false);
+        expect(params(src).get("fs")).toBe("0");
+        expect(params(src).get("controls")).toBe("0");
+    });
+
+    it("works on youtube-nocookie.com", () => {
+        const {src} = withApi().prepareAdopted("https://www.youtube-nocookie.com/embed/abcdefghijk");
+
+        expect(new URL(src).hostname).toBe("www.youtube-nocookie.com");
+        expect(params(src).get("enablejsapi")).toBe("1");
+    });
+
+    it.each([
+        ["not a url", "not a url"],
+        ["a relative url", "/embed/abcdefghijk"],
+        ["an empty string", ""]
+    ])("leaves %s untouched", (_, value) => {
+        expect(withApi().prepareAdopted(value, {fullscreen: false, controls: false}))
+            .toEqual({src: value, changed: false});
     });
 });

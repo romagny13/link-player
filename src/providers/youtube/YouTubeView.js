@@ -3,7 +3,7 @@ import {VideoInfo} from "../../models/VideoInfo.js";
 import {VideoListInfo} from "../../models/VideoListInfo.js";
 import {PlaylistInfo} from "../../models/PlaylistInfo.js";
 import {YouTubeIframeBridge, YouTubeBridgeEvent} from "./YouTubeIframeBridge.js";
-import {restrictIframeFullscreen, withYouTubeFsOff} from "../../utils/fullscreen.js";
+import {restrictIframeFullscreen} from "../../utils/fullscreen.js";
 
 
 /**
@@ -16,43 +16,39 @@ export class YouTubeView extends MediaView {
 
     #builder;
     #createIframe;
+    #fullscreen;
+    #controls;
     #bridge = null;
 
     /**
      * @param {YouTubeEmbedSrcBuilder} options.builder
      * @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
      * @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
+     * @param {boolean} fullscreen
+     * @param {boolean} controls
      */
-    constructor({ builder, createIframe = null, iframe = null, fullscreen = true }) {
+    constructor({builder, createIframe = null, iframe = null, fullscreen = true, controls = true}) {
         super();
         this.#builder = builder;
         this.#createIframe = createIframe;
+        this.#fullscreen = fullscreen;
+        this.#controls = controls;
         if (iframe) {
-            this.#prepareAdopted(iframe, { fullscreen });
+            this.#prepareAdopted(iframe);
             this.#attach(iframe, false);
         }
     }
 
     get canMute() { return true; }
 
-    /** Without enablejsapi the commands would never be sent: the iframe is reloaded once with it (and once for a removed permission: it only applies at the next navigation). */
-    #prepareAdopted(iframe, {fullscreen}) {
-        const restricted = !fullscreen && restrictIframeFullscreen(iframe);
-        try {
-            const url = new URL(iframe.src);
-            const origin = this.#builder.origin;
-            let changed = url.searchParams.get("enablejsapi") !== "1";
-            url.searchParams.set("enablejsapi", "1");
-            if (origin && url.searchParams.get("origin") !== origin) {
-                url.searchParams.set("origin", origin);
-                changed = true;
-            }
-            if (!fullscreen && url.searchParams.get("fs") !== "0") {
-                url.searchParams.set("fs", "0");
-                changed = true;
-            }
-            if (changed || restricted) iframe.src = url.href;
-        } catch {}
+    /** Reloaded once for everything that needs it (jsapi, origin, fs, controls, removed permission: it only applies at the next navigation). */
+    #prepareAdopted(iframe) {
+        const restricted = !this.#fullscreen && restrictIframeFullscreen(iframe);
+        const {src, changed} = this.#builder.prepareAdopted(iframe.src, {
+            fullscreen: this.#fullscreen,
+            controls: this.#controls
+        });
+        if (changed || restricted) iframe.src = src;
     }
 
     load(info, {autoplay = false, index = 0} = {}) {
@@ -165,12 +161,13 @@ export class YouTubeView extends MediaView {
     }
 
     #src(info, {autoplay, index}) {
+        const view = {fullscreen: this.#fullscreen, controls: this.#controls};
         if (info instanceof VideoInfo)
-            return this.#builder.buildVideoSrc(info.videoId, {autoplay, startSeconds: info.startSeconds, mute: info.mute});
+            return this.#builder.buildVideoSrc(info.videoId, {autoplay, startSeconds: info.startSeconds, mute: info.mute, ...view});
         if (info instanceof VideoListInfo)
-            return this.#builder.buildVideoListSrc(info.videoIds, {autoplay, index, mute: info.mute});
+            return this.#builder.buildVideoListSrc(info.videoIds, {autoplay, index, mute: info.mute, ...view});
         if (info instanceof PlaylistInfo)
-            return this.#builder.buildPlaylistSrc(info.playlistId, {autoplay, videoId: info.videoId, mute: info.mute});
+            return this.#builder.buildPlaylistSrc(info.playlistId, {autoplay, videoId: info.videoId, mute: info.mute, ...view});
         throw new Error("Invalid operation: VideoInfo, VideoListInfo or PlaylistInfo expected.");
     }
 

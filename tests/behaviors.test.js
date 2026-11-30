@@ -12,6 +12,49 @@ import {MemoryStore} from "../src/utils/storage.js";
 import {FullscreenBehavior} from "../src/behaviors/FullscreenBehavior.js";
 import {LoopBehavior} from "../src/behaviors/LoopBehavior.js";
 import {Emitter} from "../src/utils/Emitter.js";
+import {PlayButtonBehavior} from "../src/behaviors/PlayButtonBehavior.js";
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+/** A region reduced to what the behavior uses. */
+function makeRegionP({view = {}, playerState = null} = {}) {
+    const events = new Emitter();
+    const hooks = new Set();
+
+    const region = {
+        view,
+        playerState,
+        togglePlay: vi.fn(),
+        on: vi.fn((type, handler) => events.on(type, handler)),
+        afterNavigate: vi.fn((hook, {immediate = false} = {}) => {
+            hooks.add(hook);
+            if (immediate) hook();
+            return () => hooks.delete(hook);
+        }),
+
+        /** The player says its state. */
+        say(state) {
+            region.playerState = state;
+            events.emit("state", {state});
+        },
+        /** A navigation / detach happened: the hooks run with the current state of the region. */
+        navigate({view: nextView = region.view, playerState: nextState = region.playerState} = {}) {
+            region.view = nextView;
+            region.playerState = nextState;
+            [...hooks].forEach((hook) => hook());
+        },
+        hookCount: () => hooks.size
+    };
+    return region;
+}
+
+function makeButton(tag = "button") {
+    const button = document.createElement(tag);
+    document.body.append(button);
+    return button;
+}
 
 /** A region reduced to what the behavior uses. */
 function makeRegion({current = {isPlaylist: false}, canGoNextItem = false} = {}) {
@@ -1258,6 +1301,398 @@ describe('LoopBehavior',()=>{
             loop.dispose();
 
             expect(() => loop.dispose()).not.toThrow();
+        });
+    });
+});
+
+/* ------------------------------------------------------------------ */
+/* PlayButtonBehavior                                                */
+/* ------------------------------------------------------------------ */
+
+describe('PlayButtonBehavior',()=>{
+
+    function setup({region = makeRegionP(), buttons = makeButton(), options} = {}) {
+        const behavior = new PlayButtonBehavior(buttons, options);
+        behavior.attach(region);
+        return {behavior, region, buttons};
+    }
+
+    beforeEach(() => {
+        document.body.innerHTML = "";
+    });
+
+    /* ------------------------------------------------------------------ */
+    /* Constructor                                                         */
+    /* ------------------------------------------------------------------ */
+
+    describe("constructor", () => {
+        it("accepts a single element", () => {
+            const button = makeButton();
+
+            setup({buttons: button});
+            button.click();
+
+            expect(button.dataset.state).toBe("idle");
+        });
+
+        it("accepts an array of elements", () => {
+            const a = makeButton();
+            const b = makeButton();
+
+            setup({buttons: [a, b]});
+
+            expect(a.dataset.state).toBe("idle");
+            expect(b.dataset.state).toBe("idle");
+        });
+
+        it("accepts a NodeList", () => {
+            const a = makeButton();
+            const b = makeButton();
+
+            setup({buttons: document.querySelectorAll("button")});
+
+            expect(a.dataset.state).toBe("idle");
+            expect(b.dataset.state).toBe("idle");
+        });
+
+        it.each([null, undefined])("accepts %s: there is simply no button", (value) => {
+            const region = makeRegionP();
+
+            expect(() => setup({region, buttons: value})).not.toThrow();
+            expect(() => region.say("playing")).not.toThrow();
+        });
+
+        it("accepts an empty collection", () => {
+            expect(() => setup({buttons: []})).not.toThrow();
+        });
+    });
+
+    /* ------------------------------------------------------------------ */
+    /* Click                                                               */
+    /* ------------------------------------------------------------------ */
+
+    describe("click", () => {
+        it("asks the region to toggle, once per click", () => {
+            const {region, buttons} = setup();
+
+            buttons.click();
+            expect(region.togglePlay).toHaveBeenCalledTimes(1);
+
+            buttons.click();
+            expect(region.togglePlay).toHaveBeenCalledTimes(2);
+        });
+
+        it("every button of the list toggles the region", () => {
+            const a = makeButton();
+            const b = makeButton();
+            const {region} = setup({buttons: [a, b]});
+
+            a.click();
+            b.click();
+
+            expect(region.togglePlay).toHaveBeenCalledTimes(2);
+        });
+
+        it("does not change the state by itself: the region does, and tells it", () => {
+            const {buttons} = setup();
+
+            buttons.click();
+
+            expect(buttons.dataset.state).toBe("idle");
+        });
+
+        it("a disabled button (no view) does not toggle", () => {
+            const {region, buttons} = setup({region: makeRegionP({view: null})});
+
+            buttons.click();
+
+            expect(region.togglePlay).not.toHaveBeenCalled();
+        });
+    });
+
+    /* ------------------------------------------------------------------ */
+    /* State of the buttons                                                */
+    /* ------------------------------------------------------------------ */
+
+    describe("initial state", () => {
+        it("is idle, labelled Play, not playing, when nothing was played yet", () => {
+            const {buttons} = setup();
+
+            expect(buttons.dataset.state).toBe("idle");
+            expect(buttons.getAttribute("aria-label")).toBe("Play");
+            expect(buttons.title).toBe("Play");
+            expect(buttons.classList.contains("is-playing")).toBe(false);
+            expect(buttons.disabled).toBe(false);
+        });
+
+        it("reflects a player that is already playing when the behavior is attached", () => {
+            const {buttons} = setup({region: makeRegionP({playerState: "playing"})});
+
+            expect(buttons.dataset.state).toBe("playing");
+            expect(buttons.getAttribute("aria-label")).toBe("Pause");
+            expect(buttons.classList.contains("is-playing")).toBe(true);
+        });
+
+        it("is disabled while the region has no view", () => {
+            const {buttons} = setup({region: makeRegionP({view: null})});
+
+            expect(buttons.disabled).toBe(true);
+        });
+    });
+
+    describe("following the player", () => {
+        it("playing: data-state, class, label and title", () => {
+            const {region, buttons} = setup();
+
+            region.say("playing");
+
+            expect(buttons.dataset.state).toBe("playing");
+            expect(buttons.classList.contains("is-playing")).toBe(true);
+            expect(buttons.getAttribute("aria-label")).toBe("Pause");
+            expect(buttons.title).toBe("Pause");
+        });
+
+        it.each(["paused", "ended"])("%s: back to the Play label, class removed", (state) => {
+            const {region, buttons} = setup();
+            region.say("playing");
+
+            region.say(state);
+
+            expect(buttons.dataset.state).toBe(state);
+            expect(buttons.classList.contains("is-playing")).toBe(false);
+            expect(buttons.getAttribute("aria-label")).toBe("Play");
+            expect(buttons.title).toBe("Play");
+        });
+
+        it("follows a whole sequence", () => {
+            const {region, buttons} = setup();
+            const seen = [];
+
+            for (const state of ["playing", "paused", "playing", "ended"]) {
+                region.say(state);
+                seen.push(buttons.dataset.state);
+            }
+
+            expect(seen).toEqual(["playing", "paused", "playing", "ended"]);
+        });
+
+        it("every button gets the same state", () => {
+            const a = makeButton();
+            const b = makeButton();
+            const {region} = setup({buttons: [a, b]});
+
+            region.say("playing");
+
+            for (const button of [a, b]) {
+                expect(button.dataset.state).toBe("playing");
+                expect(button.classList.contains("is-playing")).toBe(true);
+                expect(button.getAttribute("aria-label")).toBe("Pause");
+            }
+        });
+
+        it("works on any element, not only <button>", () => {
+            const div = makeButton("div");
+            const {region} = setup({buttons: div});
+
+            region.say("playing");
+
+            expect(div.dataset.state).toBe("playing");
+        });
+    });
+
+    describe("following the navigation", () => {
+        it("goes back to idle when the view changes and the state is reset", () => {
+            const {region, buttons} = setup();
+            region.say("playing");
+
+            region.navigate({view: {}, playerState: null});
+
+            expect(buttons.dataset.state).toBe("idle");
+            expect(buttons.getAttribute("aria-label")).toBe("Play");
+            expect(buttons.classList.contains("is-playing")).toBe(false);
+        });
+
+        it("becomes disabled when the view goes away (detach)", () => {
+            const {region, buttons} = setup();
+            region.say("playing");
+
+            region.navigate({view: null, playerState: null});
+
+            expect(buttons.disabled).toBe(true);
+            expect(buttons.dataset.state).toBe("idle");
+        });
+
+        it("becomes enabled again when a view arrives", () => {
+            const {region, buttons} = setup({region: makeRegionP({view: null})});
+            expect(buttons.disabled).toBe(true);
+
+            region.navigate({view: {}});
+
+            expect(buttons.disabled).toBe(false);
+        });
+
+        it("hooks into the navigation with `immediate`, so a region that already has a view is drawn at once", () => {
+            const {region} = setup();
+
+            expect(region.afterNavigate).toHaveBeenCalledWith(expect.any(Function), {immediate: true});
+        });
+
+        it("listens to the state event of the region", () => {
+            const {region} = setup();
+
+            expect(region.on).toHaveBeenCalledWith("state", expect.any(Function));
+        });
+    });
+
+    /* ------------------------------------------------------------------ */
+    /* Options                                                             */
+    /* ------------------------------------------------------------------ */
+
+    describe("labels", () => {
+        it("uses the labels it is given", () => {
+            const {region, buttons} = setup({options: {labels: {play: "Lire", pause: "Mettre en pause"}}});
+
+            expect(buttons.getAttribute("aria-label")).toBe("Lire");
+
+            region.say("playing");
+
+            expect(buttons.getAttribute("aria-label")).toBe("Mettre en pause");
+            expect(buttons.title).toBe("Mettre en pause");
+        });
+
+        it("keeps the default for the label it is not given", () => {
+            const {region, buttons} = setup({options: {labels: {play: "Lire"}}});
+
+            expect(buttons.getAttribute("aria-label")).toBe("Lire");
+
+            region.say("playing");
+
+            expect(buttons.getAttribute("aria-label")).toBe("Pause");
+        });
+    });
+
+    describe("playingClass", () => {
+        it("uses the class it is given instead of is-playing", () => {
+            const {region, buttons} = setup({options: {playingClass: "on"}});
+
+            region.say("playing");
+
+            expect(buttons.classList.contains("on")).toBe(true);
+            expect(buttons.classList.contains("is-playing")).toBe(false);
+
+            region.say("paused");
+
+            expect(buttons.classList.contains("on")).toBe(false);
+        });
+
+        it("an empty class disables it: data-state still follows", () => {
+            const {region, buttons} = setup({options: {playingClass: ""}});
+
+            region.say("playing");
+
+            expect(buttons.className).toBe("");
+            expect(buttons.dataset.state).toBe("playing");
+        });
+
+        it("does not touch the other classes of the button", () => {
+            const button = makeButton();
+            button.className = "btn big";
+            const {region} = setup({buttons: button});
+
+            region.say("playing");
+            region.say("paused");
+
+            expect(button.className).toBe("btn big");
+        });
+    });
+
+    /* ------------------------------------------------------------------ */
+    /* dispose                                                             */
+    /* ------------------------------------------------------------------ */
+
+    describe("dispose()", () => {
+        it("stops toggling the region on click", () => {
+            const {behavior, region, buttons} = setup();
+
+            behavior.dispose();
+            buttons.click();
+
+            expect(region.togglePlay).not.toHaveBeenCalled();
+        });
+
+        it("stops following the state of the player", () => {
+            const {behavior, region, buttons} = setup();
+            behavior.dispose();
+
+            region.say("playing");
+
+            expect(buttons.hasAttribute("data-state")).toBe(false);
+        });
+
+        it("stops following the navigation", () => {
+            const {behavior, region} = setup();
+
+            behavior.dispose();
+
+            expect(region.hookCount()).toBe(0);
+        });
+
+        it("cleans the buttons: state, label, class, disabled", () => {
+            const {behavior, region, buttons} = setup();
+            region.say("playing");
+
+            behavior.dispose();
+
+            expect(buttons.hasAttribute("data-state")).toBe(false);
+            expect(buttons.hasAttribute("aria-label")).toBe(false);
+            expect(buttons.classList.contains("is-playing")).toBe(false);
+            expect(buttons.disabled).toBe(false);
+        });
+
+        it("gives back a button that was disabled for lack of a view", () => {
+            const {behavior, buttons} = setup({region: makeRegionP({view: null})});
+            expect(buttons.disabled).toBe(true);
+
+            behavior.dispose();
+
+            expect(buttons.disabled).toBe(false);
+        });
+
+        it("removes a custom playing class", () => {
+            const {behavior, region, buttons} = setup({options: {playingClass: "on"}});
+            region.say("playing");
+
+            behavior.dispose();
+
+            expect(buttons.classList.contains("on")).toBe(false);
+        });
+
+        it("cleans every button of the list", () => {
+            const a = makeButton();
+            const b = makeButton();
+            const {behavior, region} = setup({buttons: [a, b]});
+            region.say("playing");
+
+            behavior.dispose();
+
+            for (const button of [a, b]) {
+                expect(button.hasAttribute("data-state")).toBe(false);
+                expect(button.classList.contains("is-playing")).toBe(false);
+            }
+        });
+
+        it("twice does not throw", () => {
+            const {behavior} = setup();
+
+            behavior.dispose();
+
+            expect(() => behavior.dispose()).not.toThrow();
+        });
+
+        it("before attach() does not throw", () => {
+            const behavior = new PlayButtonBehavior(makeButton());
+
+            expect(() => behavior.dispose()).not.toThrow();
         });
     });
 });

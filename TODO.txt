@@ -1,3 +1,7 @@
+option cacher les controls du player
+rel=0 cacher les suggestions
+
+tiktok provider
 
 supprimer la facade ?
 
