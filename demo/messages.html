@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Testeur postMessage : YouTube / OK.ru</title>
+    <title>Testeur postMessage : YouTube / OK.ru / TikTok</title>
     <style>
         :root {
             color-scheme: light dark;
@@ -15,6 +15,7 @@
             --accent: #0b6e8e;
             --yt: #e0342b;
             --ok: #ee8208;
+            --tt: #fe2c55;
             --good: #1a8f4c;
             --log-bg: #10161d;
             --log-ink: #d6e0ea;
@@ -48,12 +49,13 @@
         .sub { margin: 0 0 1rem; color: var(--muted); font-size: .85rem; }
         code { font: .85em var(--mono); background: color-mix(in srgb, var(--muted) 18%, transparent); padding: .1em .35em; border-radius: 4px; }
 
-        .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); margin-bottom: 1rem; }
+        .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); margin-bottom: 1rem; }
         .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .85rem; min-width: 0; }
         .card h2 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .6rem; font-size: 1rem; }
         .dot { width: .65rem; height: .65rem; border-radius: 50%; background: var(--muted); }
         .yt .dot { background: var(--yt); }
         .ok .dot { background: var(--ok); }
+        .tt .dot { background: var(--tt); }
         .status { margin-left: auto; font: .78rem var(--mono); color: var(--muted); }
         .status.on { color: var(--good); }
 
@@ -74,6 +76,7 @@
         button.guess { border-style: dashed; color: var(--muted); }
 
         .frame { position: relative; aspect-ratio: 16 / 9; margin-bottom: .6rem; background: #000; border-radius: 8px; overflow: hidden; }
+        .frame.portrait { aspect-ratio: 9 / 16; max-height: 420px; margin-inline: auto; width: min(100%, 240px); }
         .frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 
         .group { margin: .5rem 0 .2rem; color: var(--muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; }
@@ -90,10 +93,11 @@
         #log { height: 460px; overflow-y: auto; padding: .5rem; background: var(--log-bg); color: var(--log-ink); border-radius: 8px; font: .76rem/1.55 var(--mono); }
         .line { display: flex; gap: .5rem; padding: 1px 0; border-bottom: 1px solid rgb(255 255 255 / .05); }
         .time { flex: none; color: #6b7a8c; }
-        .tag { flex: none; min-width: 6.2rem; font-weight: 700; }
+        .tag { flex: none; min-width: 6.8rem; font-weight: 700; }
         .tag.out { color: #7dd3fc; }
         .tag.yt { color: #ff8a80; }
         .tag.ok { color: #ffb74d; }
+        .tag.tt { color: #fda4af; }
         .tag.other { color: #c4a7ff; }
         .tag.bridge { color: #86efac; }
         .tag.note { color: #fde68a; }
@@ -103,11 +107,12 @@
 </head>
 <body>
 
-<h1>Testeur postMessage : YouTube / OK.ru</h1>
+<h1>Testeur postMessage : YouTube / OK.ru / TikTok</h1>
 <p class="sub">
     Ouvrir en HTTP(S), pas en <code>file://</code>. Chaque message reçu de l'extérieur de la page est affiché tel quel ;
-    après un envoi, la page indique si l'iframe a répondu dans la seconde et demie qui suit (hors <code>timeupdate</code>).
+    après un envoi, la page indique si l'iframe a répondu dans la seconde et demie qui suit (hors <code>timeupdate</code> / <code>onCurrentTime</code>).
     Une absence de réponse ne prouve pas qu'une commande est ignorée : certaines n'ont pas d'effet visible.
+    TikTok : format <code>{"x-tiktok-player":true,"type":"…","value":…}</code> vers <code>https://www.tiktok.com/player/v1/{id}</code>.
 </p>
 
 <div class="grid">
@@ -176,6 +181,39 @@
             <button class="guess" data-ok="volume" data-args="30">volume 30</button>
         </div>
     </section>
+
+    <!-- TIKTOK -->
+    <section class="card tt">
+        <h2><span class="dot"></span> TikTok <span class="status" id="tt-status">en attente</span></h2>
+        <div class="row">
+            <input type="text" id="tt-url" spellcheck="false"
+                   value="https://www.tiktok.com/player/v1/7713199994311806241?music_info=1&description=1">
+            <button id="tt-load">Charger</button>
+        </div>
+        <div class="frame portrait">
+            <iframe id="tt-iframe" title="TikTok"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share"
+                    allowfullscreen></iframe>
+        </div>
+        <div class="group">Host → player (<code>x-tiktok-player</code>)</div>
+        <div class="buttons">
+            <button data-tt="play">play</button>
+            <button data-tt="pause">pause</button>
+            <button data-tt="seekTo" data-args="5">seekTo 5</button>
+            <button data-tt="seekTo" data-args="0">seekTo 0</button>
+            <button data-tt="mute">mute</button>
+            <button data-tt="unMute">unMute</button>
+        </div>
+        <div class="group">Réveil (souvent nécessaire avant que les commandes passent)</div>
+        <div class="buttons">
+            <button id="tt-wake" type="button">wake : mute → play → pause</button>
+            <button class="guess" data-tt="navigateTo" data-args="0">navigateTo 0</button>
+        </div>
+        <p class="sub" style="margin:.4rem 0 0">
+            Events attendus : <code>onPlayerReady</code>, <code>onStateChange</code> (−1/0/1/2/3),
+            <code>onCurrentTime</code>, <code>onMute</code>, <code>onVolumeChange</code>, <code>onError</code>…
+        </p>
+    </section>
 </div>
 
 <div class="tools">
@@ -187,6 +225,7 @@
         <select id="target">
             <option value="yt">YouTube : {"event":"command","func","args"}</option>
             <option value="ok">OK.ru : {"action", "value" | "time"} (objet)</option>
+            <option value="tt">TikTok : {"x-tiktok-player":true,"type","value?"}</option>
         </select>
 
         <label for="cmd-name">Commande</label>
@@ -203,14 +242,15 @@
             <button class="primary" id="send" style="flex:1">Envoyer la commande</button>
         </div>
         <label class="check"><input type="checkbox" id="via-bridge"> passer par <code>bridge.command()</code> (file d'attente
-            jusqu'au <code>load</code> de l'iframe pour OK.ru, jusqu'à « prêt » pour YouTube)</label>
+            jusqu'au prêt / load)</label>
 
         <textarea id="raw" spellcheck="false">{"action": "play"}</textarea>
-        <label class="check"><input type="checkbox" id="raw-string"> OK.ru : envoyer en chaîne JSON (sinon : objet)</label>
+        <label class="check"><input type="checkbox" id="raw-string"> envoyer en chaîne JSON (sinon : objet ; YouTube force la chaîne)</label>
         <div class="row" style="margin-top:.4rem">
             <button id="send-raw">Envoyer brut</button>
             <button id="preset-ok">Modèle OK.ru</button>
             <button id="preset-yt">Modèle YouTube</button>
+            <button id="preset-tt">Modèle TikTok</button>
         </div>
     </section>
 
@@ -218,7 +258,7 @@
     <section class="card">
         <h2>Messages</h2>
         <div class="toolbar">
-            <label class="check"><input type="checkbox" id="chk-time"> inclure les <code>timeupdate</code></label>
+            <label class="check"><input type="checkbox" id="chk-time"> inclure time / onCurrentTime</label>
             <label class="check"><input type="checkbox" id="chk-other" checked> autres sources</label>
             <label class="check"><input type="checkbox" id="chk-bridge"> événements des bridges</label>
             <label class="check"><input type="checkbox" id="chk-scroll" checked> défilement auto</label>
@@ -234,20 +274,24 @@
 <script type="module">
     import {OkruIframeBridge, OkruBridgeEvent} from "../src/providers/okru/OkruIframeBridge.js";
     import {YouTubeIframeBridge, YouTubeBridgeEvent} from "../src/providers/youtube/YouTubeIframeBridge.js";
+    import {TikTokIframeBridge, TikTokBridgeEvent} from "../src/providers/tiktok/TikTokIframeBridge.js";
 
     const $ = (id) => document.getElementById(id);
-    const ytFrame = $("yt-iframe"), okFrame = $("ok-iframe");
-    const YT_ORIGIN = "https://www.youtube.com", OK_ORIGIN = "https://ok.ru";
+    const ytFrame = $("yt-iframe"), okFrame = $("ok-iframe"), ttFrame = $("tt-iframe");
+    const YT_ORIGIN = "https://www.youtube.com";
+    const OK_ORIGIN = "https://ok.ru";
+    const TT_ORIGIN = "https://www.tiktok.com";
 
-    // ───────── bridges (ready state + typed events) ─────────
+    // ───────── bridges ─────────
     const ytBridge = new YouTubeIframeBridge(ytFrame);
     const okBridge = new OkruIframeBridge(okFrame);
+    const ttBridge = new TikTokIframeBridge(ttFrame);
 
     // ───────── log ─────────
     const logEl = $("log");
     let hiddenTime = 0;
-    const lines = [];                                    // plain text, for the "Copy" button
-    const recent = {yt: [], ok: []};                     // timestamps of messages (non-time) per iframe
+    const lines = [];
+    const recent = {yt: [], ok: [], tt: []};
 
     function addLog(tag, cls, payload) {
         const text = typeof payload === "string" ? payload : JSON.stringify(payload);
@@ -266,13 +310,13 @@
         if (lines.length > 600) lines.shift();
     }
 
-    // time-only messages: OK.ru "timeupdate", YouTube "infoDelivery" that only carries clock-like fields
     const YT_TIME_KEYS = new Set(["currentTime", "currentTimeLastUpdated_", "videoLoadedFraction", "progressState",
         "mediaReferenceTime", "videoBytesLoaded", "videoBytesTotal", "videoStartBytes", "duration"]);
 
     function isTimeMessage(data) {
         if (!data || typeof data !== "object") return false;
         if (data.event === "timeupdate") return true;
+        if (data.type === "onCurrentTime") return true; // TikTok
         if (data.event === "infoDelivery" && data.info && typeof data.info === "object") {
             const keys = Object.keys(data.info);
             return keys.length > 0 && keys.every((k) => YT_TIME_KEYS.has(k));
@@ -289,9 +333,15 @@
         $("hidden-count").textContent = hiddenTime ? `${hiddenTime} timeupdate masqués` : "";
     }
 
-    // every message received by the page, unfiltered except time messages (unless asked)
+    function sourceOf(e) {
+        if (e.source === ytFrame.contentWindow) return "yt";
+        if (e.source === okFrame.contentWindow) return "ok";
+        if (e.source === ttFrame.contentWindow) return "tt";
+        return "other";
+    }
+
     window.addEventListener("message", (e) => {
-        const source = e.source === ytFrame.contentWindow ? "yt" : e.source === okFrame.contentWindow ? "ok" : "other";
+        const source = sourceOf(e);
         const data = parse(e.data);
         const time = isTimeMessage(data);
         if (time && !$("chk-time").checked) {
@@ -301,14 +351,13 @@
         }
         if (source === "other" && !$("chk-other").checked) return;
         if (!time && recent[source]) recent[source].push(performance.now());
-        const label = {yt: "YOUTUBE", ok: "OK.RU", other: "AUTRE"}[source];
+        const label = {yt: "YOUTUBE", ok: "OK.RU", tt: "TIKTOK", other: "AUTRE"}[source];
         addLog(`← ${label}`, source, source === "other" ? {origin: e.origin, data} : data);
     });
 
-    // typed events of the bridges (optional, to compare with the raw flow)
-    const bridgeLine = (name) => (ev) => {
+    const bridgeLine = (name, statusId) => (ev) => {
         if (ev.type === "ready") {
-            const el = name === "YT" ? $("yt-status") : $("ok-status");
+            const el = $(statusId);
             el.textContent = "prêt";
             el.classList.add("on");
         }
@@ -316,13 +365,14 @@
         if (ev.type === "timeUpdate" && !$("chk-time").checked) return;
         addLog(`bridge ${name}`, "bridge", ev);
     };
-    ytBridge.subscribe(bridgeLine("YT"), {types: Object.values(YouTubeBridgeEvent)});
-    okBridge.subscribe(bridgeLine("OK"), {types: Object.values(OkruBridgeEvent)});
+    ytBridge.subscribe(bridgeLine("YT", "yt-status"), {types: Object.values(YouTubeBridgeEvent)});
+    okBridge.subscribe(bridgeLine("OK", "ok-status"), {types: Object.values(OkruBridgeEvent)});
+    ttBridge.subscribe(bridgeLine("TT", "tt-status"), {types: Object.values(TikTokBridgeEvent)});
     ytBridge.connect();
     okBridge.connect();
+    ttBridge.connect();
 
-    // ───────── sending ─────────
-    /** What the OK.ru embed receiver reads: an OBJECT with `action` (volume: `value`, seek: `time`). */
+    // ───────── message builders ─────────
     const okMessage = (func, args) => {
         switch (func) {
             case "volume": return {action: "volume", value: args};
@@ -330,11 +380,21 @@
             default:       return {action: func};
         }
     };
+
+    /** TikTok official: object with x-tiktok-player + type (+ value for seekTo / navigateTo). */
+    const ttMessage = (func, args) => {
+        const msg = {"x-tiktok-player": true, type: func};
+        if (args !== undefined && args !== null && args !== "") {
+            msg.value = Array.isArray(args) ? args[0] : args;
+        }
+        return msg;
+    };
+
     const TARGETS = {
         yt: {
             frame: ytFrame, origin: YT_ORIGIN, bridge: ytBridge,
             message: (func, args) => ({event: "command", func, args}),
-            serialize: (message) => JSON.stringify(message),          // YouTube lit une chaîne
+            serialize: (message) => JSON.stringify(message),
             normalize: (v) => (v === null || v === undefined ? [] : Array.isArray(v) ? v : [v]),
             defaults: {name: "seekTo", args: "[15, true]"},
             names: ["playVideo", "pauseVideo", "stopVideo", "seekTo", "mute", "unMute", "setVolume", "setPlaybackRate",
@@ -343,19 +403,29 @@
         ok: {
             frame: okFrame, origin: OK_ORIGIN, bridge: okBridge,
             message: okMessage,
-            serialize: (message) => message,                          // OK.ru lit un objet : e.data.action
+            serialize: (message) => message,
             normalize: (v) => (v === undefined ? null : v),
             defaults: {name: "play", args: ""},
             names: ["play", "pause", "stop", "mute", "unmute", "volume", "seek"]
+        },
+        tt: {
+            frame: ttFrame, origin: TT_ORIGIN, bridge: ttBridge,
+            message: ttMessage,
+            serialize: (message) => message, // objet (comme la doc officielle)
+            normalize: (v) => (v === undefined || v === null || v === "" ? undefined : Array.isArray(v) ? v[0] : v),
+            defaults: {name: "play", args: ""},
+            names: ["play", "pause", "seekTo", "mute", "unMute", "navigateTo"]
         }
-
     };
+
+    const ARROW = {yt: "→ YOUTUBE", ok: "→ OK.RU", tt: "→ TIKTOK"};
+    const LABEL = {yt: "YouTube", ok: "OK.ru", tt: "TikTok"};
 
     function parseArgs(text, key) {
         const trimmed = text.trim();
         let value = null;
         if (trimmed !== "") {
-            try { value = JSON.parse(trimmed); } catch { value = trimmed; }   // not JSON: kept as a string
+            try { value = JSON.parse(trimmed); } catch { value = trimmed; }
         }
         return TARGETS[key].normalize(value);
     }
@@ -363,12 +433,16 @@
     function dispatch(key, func, args, {bridge = $("via-bridge").checked} = {}) {
         const t = TARGETS[key];
         const message = t.message(func, args);
-        const arrow = key === "yt" ? "→ YOUTUBE" : "→ OK.RU";
-        addLog(arrow, "out", message);
+        addLog(ARROW[key], "out", message);
         const since = performance.now();
         try {
-            if (bridge) t.bridge.command(func, args);
-            else t.frame.contentWindow?.postMessage(t.serialize(message), t.origin);
+            if (bridge) {
+                // TikTokIframeBridge.command(type, value?) — même signature que play/pause/mute
+                if (key === "tt") t.bridge.command(func, args);
+                else t.bridge.command(func, args);
+            } else {
+                t.frame.contentWindow?.postMessage(t.serialize(message), t.origin);
+            }
         } catch (error) {
             addLog("erreur", "note", String(error));
             return;
@@ -376,28 +450,44 @@
         reportReaction(key, func, since);
     }
 
-    /** One line saying whether the iframe sent something (other than time) within 1.5 s of the command. */
     function reportReaction(key, func, since) {
         setTimeout(() => {
             const n = recent[key].filter((t) => t >= since).length;
             addLog("réaction", "note", n
-                ? `${func}: ${n} message(s) reçu(s) de ${key === "yt" ? "YouTube" : "OK.ru"} dans les 1,5 s`
-                : `${func}: aucun message en retour (commande ignorée, sans effet notable, ou en attente dans la file)`);
+                ? `${func}: ${n} message(s) reçu(s) de ${LABEL[key]} dans les 1,5 s`
+                : `${func}: aucun message en retour (ignorée, sans effet, ou en file)`);
             recent[key] = recent[key].filter((t) => t >= since);
         }, 1500);
     }
 
-    // base buttons
+    // boutons data-yt / data-ok / data-tt
     document.addEventListener("click", (e) => {
-        const button = e.target.closest("[data-yt], [data-ok]");
+        const button = e.target.closest("[data-yt], [data-ok], [data-tt]");
         if (!button) return;
-        const key = button.dataset.yt ? "yt" : "ok";
+        const key = button.dataset.yt ? "yt" : button.dataset.ok ? "ok" : "tt";
         const func = button.dataset[key];
-        const args = button.dataset.args ? JSON.parse(button.dataset.args) : undefined;
+        const args = button.dataset.args !== undefined ? JSON.parse(button.dataset.args) : undefined;
         dispatch(key, func, TARGETS[key].normalize(args));
     });
 
-    // free command form
+    // Réveil TikTok (mute → play → pause)
+    $("tt-wake").addEventListener("click", async () => {
+        const t = TARGETS.tt;
+        const steps = [
+            ["mute", undefined],
+            ["play", undefined],
+            ["pause", undefined]
+        ];
+        for (const [func, args] of steps) {
+            const message = t.message(func, args);
+            addLog("→ TIKTOK (wake)", "out", message);
+            t.frame.contentWindow?.postMessage(t.serialize(message), t.origin);
+            await new Promise((r) => setTimeout(r, 250));
+        }
+        addLog("note", "note", "wake envoyé (mute → play → pause). Regarde onStateChange / onCurrentTime.");
+    });
+
+    // formulaire libre
     const target = $("target"), nameInput = $("cmd-name"), argsInput = $("cmd-args"), preview = $("preview");
 
     function refreshForm({reset = false} = {}) {
@@ -418,16 +508,15 @@
         if (func) dispatch(target.value, func, parseArgs(argsInput.value, target.value));
     });
 
-    // raw payload
+    // brut
     $("send-raw").addEventListener("click", () => {
         const key = target.value, t = TARGETS[key];
         const text = $("raw").value.trim();
         if (!text) return;
         let payload = text;
-        try { payload = JSON.parse(text); } catch { /* sent as plain text */ }
-        addLog(key === "yt" ? "→ YOUTUBE (brut)" : "→ OK.RU (brut)", "out", payload);
+        try { payload = JSON.parse(text); } catch { /* texte brut */ }
+        addLog(`${ARROW[key]} (brut)`, "out", payload);
 
-        // YouTube : toujours une chaîne. OK.ru : l'objet tel quel, sauf si la case demande la chaîne JSON.
         const asString = key === "yt" || $("raw-string").checked;
         const data = asString && typeof payload !== "string" ? JSON.stringify(payload) : payload;
 
@@ -435,6 +524,7 @@
         t.frame.contentWindow?.postMessage(data, t.origin);
         reportReaction(key, "brut", since);
     });
+
     $("preset-ok").addEventListener("click", () => {
         target.value = "ok";
         $("raw").value = JSON.stringify({action: "play"}, null, 2);
@@ -445,8 +535,13 @@
         $("raw").value = JSON.stringify({event: "command", func: "playVideo", args: []}, null, 2);
         refreshForm({reset: true});
     });
+    $("preset-tt").addEventListener("click", () => {
+        target.value = "tt";
+        $("raw").value = JSON.stringify({"x-tiktok-player": true, type: "play"}, null, 2);
+        refreshForm({reset: true});
+    });
 
-    // ───────── loading ─────────
+    // ───────── chargement ─────────
     $("yt-url").value = `https://www.youtube.com/embed/?playlist=s11CNT_hQTg,C_dEl2cMCEA&enablejsapi=1&origin=${location.origin}`;
 
     function load(key) {
@@ -459,10 +554,12 @@
 
     $("yt-load").addEventListener("click", () => load("yt"));
     $("ok-load").addEventListener("click", () => load("ok"));
+    $("tt-load").addEventListener("click", () => load("tt"));
     load("yt");
     load("ok");
+    load("tt");
 
-    // ───────── log tools ─────────
+    // ───────── outils log ─────────
     $("clear").addEventListener("click", () => {
         logEl.replaceChildren();
         lines.length = 0;

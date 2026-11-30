@@ -666,6 +666,13 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
                 <div class="player-zone" id="player-ctl-ok"></div>
                 <div data-player-controls="player-ctl-ok"></div>
             </div>
+            <div>
+                <h3>TikTok</h3>
+                <p><a data-link data-key="ctl-tiktok" data-target="player-ctl-tiktok" data-show-on-init
+                      href="https://www.tiktok.com/@beepbeep_tv/video/7713199994311806241">Looney Tunes</a></p>
+                <div class="player-zone" id="player-ctl-tiktok"></div>
+                <div data-player-controls="player-ctl-tiktok"></div>
+            </div>
         </div>
         <p><small>On OK.ru, sound and seek depend on what the embed accepts: the sound buttons stay greyed out
             while <code>canMute</code> is false.</small></p>
@@ -1231,7 +1238,7 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
 
     // ═══════════ 11. PLAYER CONTROLS (scoped: before the global one) ═══════════
     const lpCtl = new LinkPlayer({scope: "sec-ctl", tooltip: false,controls:false, ...base("11-ctl")});
-    track(lpCtl, "player-ctl-yt", "player-ctl-ok");
+    track(lpCtl, "player-ctl-yt", "player-ctl-ok", "player-ctl-tiktok");
     lpCtl.on("sound", (e) => log("11-ctl", "sound", `${e.region.name} · muted=${e.muted} · volume=${e.volume ?? "?"}`));
 
     // ═══════════ 12. TIKTOK ═══════════

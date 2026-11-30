@@ -113,7 +113,9 @@ export class Tooltip {
         };
 
         const url = await this.#fetchThumb(getThumb);
+
         if (token !== this.#token) return;
+        if (typeof titleResolver === "function") this.#tooltipRenderer.onTitle?.(tip, titleResolver());
         if (!url) return fallback();
 
         const probe = new Image();
