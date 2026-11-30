@@ -1,0 +1,479 @@
+<!doctype html>
+<html lang="fr">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Testeur postMessage : YouTube / OK.ru</title>
+    <style>
+        :root {
+            color-scheme: light dark;
+            --bg: #f4f5f7;
+            --card: #fff;
+            --ink: #1b2330;
+            --muted: #667085;
+            --line: #d8dde5;
+            --accent: #0b6e8e;
+            --yt: #e0342b;
+            --ok: #ee8208;
+            --good: #1a8f4c;
+            --log-bg: #10161d;
+            --log-ink: #d6e0ea;
+            --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #0f151c;
+                --card: #171f29;
+                --ink: #e6ebf1;
+                --muted: #93a0b0;
+                --line: #2b3745;
+                --accent: #5cc3e4;
+                --good: #4ade80;
+                --log-bg: #090d12;
+            }
+        }
+
+        * { box-sizing: border-box; }
+
+        body {
+            margin: 0;
+            padding: 1rem;
+            background: var(--bg);
+            color: var(--ink);
+            font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+
+        h1 { margin: 0 0 .25rem; font-size: 1.25rem; }
+        .sub { margin: 0 0 1rem; color: var(--muted); font-size: .85rem; }
+        code { font: .85em var(--mono); background: color-mix(in srgb, var(--muted) 18%, transparent); padding: .1em .35em; border-radius: 4px; }
+
+        .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); margin-bottom: 1rem; }
+        .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: .85rem; min-width: 0; }
+        .card h2 { display: flex; align-items: center; gap: .5rem; margin: 0 0 .6rem; font-size: 1rem; }
+        .dot { width: .65rem; height: .65rem; border-radius: 50%; background: var(--muted); }
+        .yt .dot { background: var(--yt); }
+        .ok .dot { background: var(--ok); }
+        .status { margin-left: auto; font: .78rem var(--mono); color: var(--muted); }
+        .status.on { color: var(--good); }
+
+        .row { display: flex; gap: .4rem; margin-bottom: .6rem; }
+        input[type=text], textarea, select {
+            width: 100%; min-width: 0; padding: .4rem .55rem; color: inherit; background: var(--bg);
+            border: 1px solid var(--line); border-radius: 6px; font: .85rem var(--mono);
+        }
+        textarea { min-height: 3.5rem; resize: vertical; }
+
+        button {
+            padding: .38rem .7rem; color: inherit; background: var(--card); border: 1px solid var(--line);
+            border-radius: 6px; font: inherit; font-size: .85rem; cursor: pointer;
+        }
+        button:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+        button:active { transform: translateY(1px); }
+        button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+        button.guess { border-style: dashed; color: var(--muted); }
+
+        .frame { position: relative; aspect-ratio: 16 / 9; margin-bottom: .6rem; background: #000; border-radius: 8px; overflow: hidden; }
+        .frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+        .group { margin: .5rem 0 .2rem; color: var(--muted); font-size: .75rem; text-transform: uppercase; letter-spacing: .06em; }
+        .buttons { display: flex; flex-wrap: wrap; gap: .35rem; }
+
+        .tools { display: grid; gap: 1rem; grid-template-columns: minmax(280px, 380px) 1fr; align-items: start; }
+        @media (max-width: 860px) { .tools { grid-template-columns: 1fr; } }
+        label { display: block; margin: .5rem 0 .2rem; color: var(--muted); font-size: .78rem; }
+        .preview { padding: .4rem .55rem; background: var(--bg); border: 1px dashed var(--line); border-radius: 6px; font: .8rem var(--mono); overflow-wrap: anywhere; }
+        .check { display: inline-flex; align-items: center; gap: .3rem; margin: 0; font-size: .8rem; color: var(--ink); }
+        .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; margin-bottom: .5rem; }
+        .toolbar .grow { flex: 1; }
+
+        #log { height: 460px; overflow-y: auto; padding: .5rem; background: var(--log-bg); color: var(--log-ink); border-radius: 8px; font: .76rem/1.55 var(--mono); }
+        .line { display: flex; gap: .5rem; padding: 1px 0; border-bottom: 1px solid rgb(255 255 255 / .05); }
+        .time { flex: none; color: #6b7a8c; }
+        .tag { flex: none; min-width: 6.2rem; font-weight: 700; }
+        .tag.out { color: #7dd3fc; }
+        .tag.yt { color: #ff8a80; }
+        .tag.ok { color: #ffb74d; }
+        .tag.other { color: #c4a7ff; }
+        .tag.bridge { color: #86efac; }
+        .tag.note { color: #fde68a; }
+        .payload { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+        .hidden-count { font: .78rem var(--mono); color: var(--muted); }
+    </style>
+</head>
+<body>
+
+<h1>Testeur postMessage : YouTube / OK.ru</h1>
+<p class="sub">
+    Ouvrir en HTTP(S), pas en <code>file://</code>. Chaque message reçu de l'extérieur de la page est affiché tel quel ;
+    après un envoi, la page indique si l'iframe a répondu dans la seconde et demie qui suit (hors <code>timeupdate</code>).
+    Une absence de réponse ne prouve pas qu'une commande est ignorée : certaines n'ont pas d'effet visible.
+</p>
+
+<div class="grid">
+
+    <!-- YOUTUBE -->
+    <section class="card yt">
+        <h2><span class="dot"></span> YouTube <span class="status" id="yt-status">en attente</span></h2>
+        <div class="row">
+            <input type="text" id="yt-url" spellcheck="false">
+            <button id="yt-load">Charger</button>
+        </div>
+        <div class="frame">
+            <iframe id="yt-iframe" title="YouTube"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+        </div>
+        <div class="group">Lecture</div>
+        <div class="buttons">
+            <button data-yt="playVideo">playVideo</button>
+            <button data-yt="pauseVideo">pauseVideo</button>
+            <button data-yt="stopVideo">stopVideo</button>
+            <button data-yt="seekTo" data-args="[15, true]">seekTo 15 s</button>
+            <button data-yt="setPlaybackRate" data-args="[1.5]">vitesse 1.5</button>
+        </div>
+        <div class="group">Son</div>
+        <div class="buttons">
+            <button data-yt="mute">mute</button>
+            <button data-yt="unMute">unMute</button>
+            <button data-yt="setVolume" data-args="[30]">setVolume 30</button>
+            <button data-yt="setVolume" data-args="[100]">setVolume 100</button>
+        </div>
+        <div class="group">Playlist</div>
+        <div class="buttons">
+            <button data-yt="previousVideo">previousVideo</button>
+            <button data-yt="nextVideo">nextVideo</button>
+            <button data-yt="playVideoAt" data-args="[1]">playVideoAt 1</button>
+            <button data-yt="setLoop" data-args="[true]">setLoop true</button>
+            <button data-yt="setLoop" data-args="[false]">setLoop false</button>
+            <button data-yt="setShuffle" data-args="[true]">setShuffle true</button>
+        </div>
+    </section>
+
+    <!-- OK.RU -->
+    <section class="card ok">
+        <h2><span class="dot"></span> OK.ru <span class="status" id="ok-status">en attente</span></h2>
+        <div class="row">
+            <input type="text" id="ok-url" spellcheck="false" value="https://ok.ru/videoembed/17222095800962">
+            <button id="ok-load">Charger</button>
+        </div>
+        <div class="frame">
+            <iframe id="ok-iframe" title="OK.ru" allow="autoplay; fullscreen" allowfullscreen></iframe>
+        </div>
+        <div class="group">Commandes de l'embed (le récepteur lit <code>e.data.action</code> sur un objet)</div>
+        <div class="buttons">
+            <button data-ok="play">play</button>
+            <button data-ok="pause">pause</button>
+            <button data-ok="stop">stop</button>
+            <button data-ok="mute">mute</button>
+            <button data-ok="unmute">unmute</button>
+            <button data-ok="volume" data-args="0.3">volume 0.3</button>
+            <button data-ok="seek" data-args="15">seek 15</button>
+        </div>
+        <div class="group">À essayer (échelle du volume non confirmée)</div>
+        <div class="buttons">
+            <button class="guess" data-ok="volume" data-args="1">volume 1</button>
+            <button class="guess" data-ok="volume" data-args="30">volume 30</button>
+        </div>
+    </section>
+</div>
+
+<div class="tools">
+
+    <!-- ENVOI -->
+    <section class="card">
+        <h2>Envoyer</h2>
+        <label for="target">Cible</label>
+        <select id="target">
+            <option value="yt">YouTube : {"event":"command","func","args"}</option>
+            <option value="ok">OK.ru : {"action", "value" | "time"} (objet)</option>
+        </select>
+
+        <label for="cmd-name">Commande</label>
+        <input type="text" id="cmd-name" list="cmd-list" spellcheck="false" autocomplete="off">
+        <datalist id="cmd-list"></datalist>
+
+        <label for="cmd-args">Arguments (JSON ; YouTube : toujours un tableau, un seul argument est enveloppé)</label>
+        <input type="text" id="cmd-args" spellcheck="false" autocomplete="off">
+
+        <label>Message envoyé</label>
+        <div class="preview" id="preview"></div>
+
+        <div class="row" style="margin-top:.6rem">
+            <button class="primary" id="send" style="flex:1">Envoyer la commande</button>
+        </div>
+        <label class="check"><input type="checkbox" id="via-bridge"> passer par <code>bridge.command()</code> (file d'attente
+            jusqu'au <code>load</code> de l'iframe pour OK.ru, jusqu'à « prêt » pour YouTube)</label>
+
+        <textarea id="raw" spellcheck="false">{"action": "play"}</textarea>
+        <label class="check"><input type="checkbox" id="raw-string"> OK.ru : envoyer en chaîne JSON (sinon : objet)</label>
+        <div class="row" style="margin-top:.4rem">
+            <button id="send-raw">Envoyer brut</button>
+            <button id="preset-ok">Modèle OK.ru</button>
+            <button id="preset-yt">Modèle YouTube</button>
+        </div>
+    </section>
+
+    <!-- JOURNAL -->
+    <section class="card">
+        <h2>Messages</h2>
+        <div class="toolbar">
+            <label class="check"><input type="checkbox" id="chk-time"> inclure les <code>timeupdate</code></label>
+            <label class="check"><input type="checkbox" id="chk-other" checked> autres sources</label>
+            <label class="check"><input type="checkbox" id="chk-bridge"> événements des bridges</label>
+            <label class="check"><input type="checkbox" id="chk-scroll" checked> défilement auto</label>
+            <span class="grow"></span>
+            <span class="hidden-count" id="hidden-count"></span>
+            <button id="copy">Copier</button>
+            <button id="clear">Effacer</button>
+        </div>
+        <div id="log" role="log" aria-live="off"></div>
+    </section>
+</div>
+
+<script type="module">
+    import {OkruIframeBridge, OkruBridgeEvent} from "../src/providers/okru/OkruIframeBridge.js";
+    import {YouTubeIframeBridge, YouTubeBridgeEvent} from "../src/providers/youtube/YouTubeIframeBridge.js";
+
+    const $ = (id) => document.getElementById(id);
+    const ytFrame = $("yt-iframe"), okFrame = $("ok-iframe");
+    const YT_ORIGIN = "https://www.youtube.com", OK_ORIGIN = "https://ok.ru";
+
+    // ───────── bridges (ready state + typed events) ─────────
+    const ytBridge = new YouTubeIframeBridge(ytFrame);
+    const okBridge = new OkruIframeBridge(okFrame);
+
+    // ───────── log ─────────
+    const logEl = $("log");
+    let hiddenTime = 0;
+    const lines = [];                                    // plain text, for the "Copy" button
+    const recent = {yt: [], ok: []};                     // timestamps of messages (non-time) per iframe
+
+    function addLog(tag, cls, payload) {
+        const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+        const time = new Date().toISOString().slice(11, 23);
+        const div = document.createElement("div");
+        div.className = "line";
+        div.innerHTML = '<span class="time"></span><span class="tag"></span><span class="payload"></span>';
+        div.children[0].textContent = time;
+        div.children[1].textContent = tag;
+        div.children[1].classList.add(cls);
+        div.children[2].textContent = text;
+        logEl.append(div);
+        while (logEl.children.length > 600) logEl.firstChild.remove();
+        if ($("chk-scroll").checked) logEl.scrollTop = logEl.scrollHeight;
+        lines.push(`${time} ${tag} ${text}`);
+        if (lines.length > 600) lines.shift();
+    }
+
+    // time-only messages: OK.ru "timeupdate", YouTube "infoDelivery" that only carries clock-like fields
+    const YT_TIME_KEYS = new Set(["currentTime", "currentTimeLastUpdated_", "videoLoadedFraction", "progressState",
+        "mediaReferenceTime", "videoBytesLoaded", "videoBytesTotal", "videoStartBytes", "duration"]);
+
+    function isTimeMessage(data) {
+        if (!data || typeof data !== "object") return false;
+        if (data.event === "timeupdate") return true;
+        if (data.event === "infoDelivery" && data.info && typeof data.info === "object") {
+            const keys = Object.keys(data.info);
+            return keys.length > 0 && keys.every((k) => YT_TIME_KEYS.has(k));
+        }
+        return false;
+    }
+
+    function parse(raw) {
+        if (typeof raw !== "string") return raw;
+        try { return JSON.parse(raw); } catch { return raw; }
+    }
+
+    function updateHidden() {
+        $("hidden-count").textContent = hiddenTime ? `${hiddenTime} timeupdate masqués` : "";
+    }
+
+    // every message received by the page, unfiltered except time messages (unless asked)
+    window.addEventListener("message", (e) => {
+        const source = e.source === ytFrame.contentWindow ? "yt" : e.source === okFrame.contentWindow ? "ok" : "other";
+        const data = parse(e.data);
+        const time = isTimeMessage(data);
+        if (time && !$("chk-time").checked) {
+            hiddenTime++;
+            updateHidden();
+            return;
+        }
+        if (source === "other" && !$("chk-other").checked) return;
+        if (!time && recent[source]) recent[source].push(performance.now());
+        const label = {yt: "YOUTUBE", ok: "OK.RU", other: "AUTRE"}[source];
+        addLog(`← ${label}`, source, source === "other" ? {origin: e.origin, data} : data);
+    });
+
+    // typed events of the bridges (optional, to compare with the raw flow)
+    const bridgeLine = (name) => (ev) => {
+        if (ev.type === "ready") {
+            const el = name === "YT" ? $("yt-status") : $("ok-status");
+            el.textContent = "prêt";
+            el.classList.add("on");
+        }
+        if (!$("chk-bridge").checked) return;
+        if (ev.type === "timeUpdate" && !$("chk-time").checked) return;
+        addLog(`bridge ${name}`, "bridge", ev);
+    };
+    ytBridge.subscribe(bridgeLine("YT"), {types: Object.values(YouTubeBridgeEvent)});
+    okBridge.subscribe(bridgeLine("OK"), {types: Object.values(OkruBridgeEvent)});
+    ytBridge.connect();
+    okBridge.connect();
+
+    // ───────── sending ─────────
+    /** What the OK.ru embed receiver reads: an OBJECT with `action` (volume: `value`, seek: `time`). */
+    const okMessage = (func, args) => {
+        switch (func) {
+            case "volume": return {action: "volume", value: args};
+            case "seek":   return {action: "seek", time: args};
+            default:       return {action: func};
+        }
+    };
+    const TARGETS = {
+        yt: {
+            frame: ytFrame, origin: YT_ORIGIN, bridge: ytBridge,
+            message: (func, args) => ({event: "command", func, args}),
+            serialize: (message) => JSON.stringify(message),          // YouTube lit une chaîne
+            normalize: (v) => (v === null || v === undefined ? [] : Array.isArray(v) ? v : [v]),
+            defaults: {name: "seekTo", args: "[15, true]"},
+            names: ["playVideo", "pauseVideo", "stopVideo", "seekTo", "mute", "unMute", "setVolume", "setPlaybackRate",
+                "nextVideo", "previousVideo", "playVideoAt", "setLoop", "setShuffle", "loadVideoById", "cueVideoById"]
+        },
+        ok: {
+            frame: okFrame, origin: OK_ORIGIN, bridge: okBridge,
+            message: okMessage,
+            serialize: (message) => message,                          // OK.ru lit un objet : e.data.action
+            normalize: (v) => (v === undefined ? null : v),
+            defaults: {name: "play", args: ""},
+            names: ["play", "pause", "stop", "mute", "unmute", "volume", "seek"]
+        }
+
+    };
+
+    function parseArgs(text, key) {
+        const trimmed = text.trim();
+        let value = null;
+        if (trimmed !== "") {
+            try { value = JSON.parse(trimmed); } catch { value = trimmed; }   // not JSON: kept as a string
+        }
+        return TARGETS[key].normalize(value);
+    }
+
+    function dispatch(key, func, args, {bridge = $("via-bridge").checked} = {}) {
+        const t = TARGETS[key];
+        const message = t.message(func, args);
+        const arrow = key === "yt" ? "→ YOUTUBE" : "→ OK.RU";
+        addLog(arrow, "out", message);
+        const since = performance.now();
+        try {
+            if (bridge) t.bridge.command(func, args);
+            else t.frame.contentWindow?.postMessage(t.serialize(message), t.origin);
+        } catch (error) {
+            addLog("erreur", "note", String(error));
+            return;
+        }
+        reportReaction(key, func, since);
+    }
+
+    /** One line saying whether the iframe sent something (other than time) within 1.5 s of the command. */
+    function reportReaction(key, func, since) {
+        setTimeout(() => {
+            const n = recent[key].filter((t) => t >= since).length;
+            addLog("réaction", "note", n
+                ? `${func}: ${n} message(s) reçu(s) de ${key === "yt" ? "YouTube" : "OK.ru"} dans les 1,5 s`
+                : `${func}: aucun message en retour (commande ignorée, sans effet notable, ou en attente dans la file)`);
+            recent[key] = recent[key].filter((t) => t >= since);
+        }, 1500);
+    }
+
+    // base buttons
+    document.addEventListener("click", (e) => {
+        const button = e.target.closest("[data-yt], [data-ok]");
+        if (!button) return;
+        const key = button.dataset.yt ? "yt" : "ok";
+        const func = button.dataset[key];
+        const args = button.dataset.args ? JSON.parse(button.dataset.args) : undefined;
+        dispatch(key, func, TARGETS[key].normalize(args));
+    });
+
+    // free command form
+    const target = $("target"), nameInput = $("cmd-name"), argsInput = $("cmd-args"), preview = $("preview");
+
+    function refreshForm({reset = false} = {}) {
+        const t = TARGETS[target.value];
+        if (reset) {
+            nameInput.value = t.defaults.name;
+            argsInput.value = t.defaults.args;
+        }
+        $("cmd-list").replaceChildren(...t.names.map((n) => Object.assign(document.createElement("option"), {value: n})));
+        preview.textContent = JSON.stringify(t.message(nameInput.value.trim(), parseArgs(argsInput.value, target.value)));
+    }
+
+    target.addEventListener("change", () => refreshForm({reset: true}));
+    nameInput.addEventListener("input", () => refreshForm());
+    argsInput.addEventListener("input", () => refreshForm());
+    $("send").addEventListener("click", () => {
+        const func = nameInput.value.trim();
+        if (func) dispatch(target.value, func, parseArgs(argsInput.value, target.value));
+    });
+
+    // raw payload
+    $("send-raw").addEventListener("click", () => {
+        const key = target.value, t = TARGETS[key];
+        const text = $("raw").value.trim();
+        if (!text) return;
+        let payload = text;
+        try { payload = JSON.parse(text); } catch { /* sent as plain text */ }
+        addLog(key === "yt" ? "→ YOUTUBE (brut)" : "→ OK.RU (brut)", "out", payload);
+
+        // YouTube : toujours une chaîne. OK.ru : l'objet tel quel, sauf si la case demande la chaîne JSON.
+        const asString = key === "yt" || $("raw-string").checked;
+        const data = asString && typeof payload !== "string" ? JSON.stringify(payload) : payload;
+
+        const since = performance.now();
+        t.frame.contentWindow?.postMessage(data, t.origin);
+        reportReaction(key, "brut", since);
+    });
+    $("preset-ok").addEventListener("click", () => {
+        target.value = "ok";
+        $("raw").value = JSON.stringify({action: "play"}, null, 2);
+        refreshForm({reset: true});
+    });
+    $("preset-yt").addEventListener("click", () => {
+        target.value = "yt";
+        $("raw").value = JSON.stringify({event: "command", func: "playVideo", args: []}, null, 2);
+        refreshForm({reset: true});
+    });
+
+    // ───────── loading ─────────
+    $("yt-url").value = `https://www.youtube.com/embed/?playlist=s11CNT_hQTg,C_dEl2cMCEA&enablejsapi=1&origin=${location.origin}`;
+
+    function load(key) {
+        const status = $(`${key}-status`);
+        status.textContent = "chargement";
+        status.classList.remove("on");
+        TARGETS[key].bridge.resetState();
+        TARGETS[key].frame.src = $(`${key}-url`).value;
+    }
+
+    $("yt-load").addEventListener("click", () => load("yt"));
+    $("ok-load").addEventListener("click", () => load("ok"));
+    load("yt");
+    load("ok");
+
+    // ───────── log tools ─────────
+    $("clear").addEventListener("click", () => {
+        logEl.replaceChildren();
+        lines.length = 0;
+        hiddenTime = 0;
+        updateHidden();
+    });
+    $("copy").addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(lines.join("\n")); } catch { addLog("erreur", "note", "copie impossible"); }
+    });
+
+    refreshForm({reset: true});
+</script>
+</body>
+</html>

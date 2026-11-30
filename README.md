@@ -30,7 +30,7 @@ lp.on("state", ({region, state}) => { /* playing, paused, ended */ });
 
 **Built to be extended**
 
-- **Behaviors.** Panel, metadata, persistence, active link, format, mute and fullscreen are small plug-ins of a region. Write your own on the public hook API (`afterNavigate`, events, commands): skip-intro buttons, analytics, auto-next...
+- **Behaviors.** Panel, metadata, persistence, active link, format, mute and fullscreen are small plug-ins of a region, and an optional `LoopBehavior` is exported. Write your own on the public hook API (`afterNavigate`, events, commands): skip-intro buttons, analytics, auto-next...
 - **Providers.** Support another platform by writing a provider and a view. YouTube and OK.ru are built the same way.
 - **Pluggable UI.** Panel, items, header, toggle, groups and tooltip renderers can all be replaced or extended (vertical cards for Shorts, for example).
 - **Regions.** Each container is a `Region`: one active item, a navigation journal (back / forward), hooks and behaviors. A region exists before its container does, and shows its *current* state as soon as the container is found.
@@ -58,7 +58,19 @@ Each one comes with a source map. The UMD builds expose a global `LinkPlayer`:
 <script>new LinkPlayer();</script>
 ```
 
-With ES modules, import the source directly: `import {LinkPlayer} from "./src/LinkPlayer.js"`.
+The global **is** the `LinkPlayer` class, and every other export (behaviors, renderers, helpers...) is a static property of it:
+
+```html
+<script src="dist/link-player.min.js"></script>
+<script>
+  const lp = new LinkPlayer();
+  const loop = new LinkPlayer.LoopBehavior();
+</script>
+```
+
+With the ES build, the same exports are named: `import {LinkPlayer, LoopBehavior} from "./dist/link-player.es.js"`.
+
+With ES modules, you can also import the source directly: `import {LinkPlayer} from "./src/LinkPlayer.js"`.
 
 ---
 
@@ -574,7 +586,7 @@ region.setVolume(0.5);                       // 0..1
 
 region.muted;    // true | false | null (unknown)
 region.volume;   // 0..1 | null (unknown)
-region.canMute;  // false when the view cannot be controlled (OK.ru)
+region.canMute;  // false when the view cannot be controlled
 
 lp.on("sound", ({region, muted, volume}) => button.textContent = muted ? "🔇" : "🔊");
 button.onclick = () => lp.getRegion("hero").toggleMute();
@@ -584,7 +596,10 @@ button.onclick = () => lp.getRegion("hero").toggleMute();
 
 ### OK.ru
 
-OK.ru **cannot be muted or have its volume set**: no way is known, neither in the embed URL nor with `postMessage`. `canMute` is `false`, `mute()`, `unmute()` and `setVolume()` do nothing, and an info with `mute` reports `mute is not supported by 'okru'` through the `error` event. Do not combine `data-mute` with an unattended autoplay on OK.ru: the video would play with sound, or be blocked by the browser.
+Sound goes through the `postMessage` protocol of the embed (`mute`, `unmute`, `volume` from 0 to 1), and the `sound` event follows the player's `mute` / `volumechange` messages. Two differences with YouTube:
+
+- There is no URL parameter for it, so `data-mute` is applied **by command once the player is loaded**. An unattended autoplay at page load may still be blocked by the browser.
+- The embed protocol is not documented by OK.ru: it may change without notice.
 
 ---
 
@@ -614,6 +629,34 @@ region.use({
   dispose() { this.off?.(); }
 });
 ```
+
+### Optional behaviors
+
+Exported by the bundle but **not** plugged in by default.
+
+**`LoopBehavior`** replays when the video ends, and exposes a switch for your page.
+
+```js
+import {LinkPlayer, LoopBehavior} from "./dist/link-player.es.js";   // UMD: LinkPlayer.LoopBehavior
+
+const lp = new LinkPlayer();
+const loop = new LoopBehavior({enabled: false});
+lp.getRegion("main").use(loop);
+
+button.onclick = () => loop.toggle();
+loop.on("change", ({enabled}) => button.classList.toggle("on", enabled));
+```
+
+| Member | Purpose |
+|---|---|
+| `enabled` | Current state (`false` by default; `{enabled: true}` starts it on) |
+| `set(bool)`, `enable()`, `disable()`, `toggle()` | Change the state, return the new one |
+| `on("change", ({enabled}) => …)` | Fires only when the state really changes; returns an unsubscribe function |
+
+- **Single video**: back to 0:00 and play.
+- **List / playlist**: nothing while there is a next item (the player goes on by itself); when the **last** item ends, the list starts again at its first item. A list whose length is unknown never loops.
+- **Broken videos**: two endings less than 1 second apart count as a video that "ends" at once, and are not looped.
+- **One instance per region.** It keeps its region and its timer: create one `LoopBehavior` for each region. It is disposed with the region.
 
 ---
 
@@ -654,11 +697,12 @@ Your own resolver (`youtubeMeta`) needs `resolve(info, {force})` returning `[{id
 ## OK.ru
 
 - Single videos and **video lists** (`?video_ids=a,b,c&labels=…&index=`). A list is emulated by the view: it changes the `src` for each item and moves on when a video ends.
-- No playlists. No sound control (see [Sound](#sound)).
+- No playlists. Sound is driven through the embed's messages (see [Sound](#sound)).
+- Before the player has started, `play()` and `seekTo()` reload the item with autoplay (the embed would only click its card). Once started, they send commands and do not reload. After the video ended, `play()` reloads again.
 - Direct mode: `https://ok.ru/videoembed/ID?autoplay=1&fromTime=90`. With `okruEmbedBaseUrl` (relay): `<relay>?videoId=ID&autoplay=1&startSeconds=90&parentOrigin=…`.
 - A per-item `start` is applied.
 - Fullscreen: the permission of the iframe follows the region's [mode](#fullscreen) (the default preset allows it).
-- A relay is a small page that embeds the OK.ru iframe, forwards the player messages (`started`, `paused`, `ended`, `timeupdate`...) to your page and the commands (`play`, `pause`) to the player. It lets the view get the player state in a context where the direct embed does not report it.
+- A relay is a small page that embeds the OK.ru iframe, forwards the player messages (`started`, `paused`, `ended`, `timeupdate`...) to your page and the commands (`play`, `pause`, `mute`, `unmute`, `volume`, `seek`) to the player. It lets the view get the player state in a context where the direct embed does not report it.
 
 ---
 
@@ -738,7 +782,7 @@ src/
   core/                    Region, RegionCatalog, NavigationJournal
   page/                    RegionHost (discovery), CommandBinder (link -> command)
   meta/                    MetaService, metaMerge (completes the metadata of an info)
-  behaviors/               Format, Meta, Mute, Fullscreen, Panel, Persistence, ActiveLink
+  behaviors/               Format, Meta, Mute, Fullscreen, Panel, Persistence, ActiveLink (+ Loop, optional)
   models/                  VideoInfo, VideoListInfo, PlaylistInfo, UrlInfo (+ SrcInfo)
   providers/               ProviderRegistry, MediaProvider, InfoParser, IframeFactory (base)
     youtube/               Provider, InfoParser, EmbedSrcBuilder, ThumbnailUrlBuilder, IframeBridge, View, DataApi, MetaResolver
@@ -760,7 +804,7 @@ tests/                     Vitest (jsdom)
 
 ## Known limitations
 
-- **OK.ru cannot be muted** and has no volume control (see [Sound](#sound)). It has no playlists either.
+- **OK.ru sound relies on an undocumented protocol**, and cannot start muted from the URL (see [Sound](#sound)). It has no playlists either.
 - **Format cannot be detected** from `youtu.be/ID` links or from embed URLs: declare it with `data-format` / `format`.
 - **Fullscreen mode is fixed per view.** `data-fullscreen` is read when a view is created; changing it later applies to the next view. Switching an adopted iframe to `host` / `off` reloads it once.
 - **`host` fullscreen is not available everywhere.** Browsers that refuse element fullscreen (iPhone Safari, pages that forbid it) get the CSS fallback: the container fills the viewport, but the browser's own chrome is not hidden.

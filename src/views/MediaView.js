@@ -79,6 +79,9 @@ export class MediaView {
         if (autoplay) this.playAt(index);
     }
 
+    /** Sends a raw command to the player. Returns false when this view cannot. Provider-specific names: it is an escape hatch. */
+    command(name, args = null) { return false; }
+
     dispose() {
         this.#listeners.clear();
         this.#root = null;

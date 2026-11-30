@@ -148,6 +148,7 @@
         <a href="#sec-behavior">8 · Buttons &amp; behaviors</a> |
         <a href="#sec-fmt">9 · Format &amp; mute</a> |
         <a href="#sec-fs">10 · Fullscreen</a> |
+        <a href="#sec-ctl">11 · Controls</a> |
         <a href="#sec-log">Log</a>
     </nav>
     <details>
@@ -624,6 +625,36 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
         </template>
     </section>
 
+    <!-- ═════════════ 11. PLAYER CONTROLS ═════════════ -->
+    <section id="sec-ctl">
+        <h2>11 · Player controls: play, pause, seek, sound</h2>
+        <p>
+            Basic commands from your own buttons: <code>region.play()</code>, <code>pause()</code>,
+            <code>seekTo()</code>, <code>mute()</code>, <code>unmute()</code>, <code>toggleMute()</code> and
+            <code>setVolume()</code>. The status line comes from the <code>state</code>, <code>sound</code> and
+            <code>time</code> events. A button is greyed out when the view cannot do it
+            (<code>region.canMute</code>, current time unknown...).
+        </p>
+        <div class="row">
+            <div>
+                <h3>YouTube</h3>
+                <p><a data-link data-key="ctl-yt" data-target="player-ctl-yt" data-show-on-init
+                      href="https://www.youtube.com/watch?v=69iUWLA0oVc">Maldives</a></p>
+                <div class="player-zone" id="player-ctl-yt"></div>
+                <div data-player-controls="player-ctl-yt"></div>
+            </div>
+            <div>
+                <h3>OK.ru</h3>
+                <p><a data-link data-key="ctl-ok" data-target="player-ctl-ok" data-show-on-init
+                      href="https://ok.ru/video/17222095800962">MacGyver</a></p>
+                <div class="player-zone" id="player-ctl-ok"></div>
+                <div data-player-controls="player-ctl-ok"></div>
+            </div>
+        </div>
+        <p><small>On OK.ru, sound and seek depend on what the embed accepts: the sound buttons stay greyed out
+            while <code>canMute</code> is false.</small></p>
+    </section>
+
     <!-- ═════════════ LOG ═════════════ -->
     <section id="sec-log">
         <h2>Event log</h2>
@@ -782,6 +813,56 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
         region.on("sound", refresh);
         region.on("change", refresh);
         host.append(btn);
+        refresh();
+    }
+
+    /** Basic player commands as buttons; each one is greyed out when the view cannot do it. */
+    function mountPlayerControls(host, region) {
+        const items = [];
+        const add = (label, title, run, can) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.textContent = label;
+            b.title = title;
+            b.onclick = run;
+            items.push({b, can});
+            host.append(b);
+        };
+        const hasView = () => region.view !== null;
+        const canSeek = () => hasView() && region.time !== null;
+        const canSound = () => region.canMute;
+        const keepState = () => ({play: region.playerState === "playing"});   // seeking must not start a paused video
+        const seekBy = (delta) => () => region.seekTo(Math.max(0, (region.time ?? 0) + delta), keepState());
+
+        add("▶ Play", "region.play()", () => region.play(), hasView);
+        add("⏸ Pause", "region.pause()", () => region.pause(), hasView);
+        add("⏮ Start", "region.seekTo(0)", () => region.seekTo(0, keepState()), hasView);
+        add("⏪ −10 s", "region.seekTo(time − 10)", seekBy(-10), canSeek);
+        add("+10 s ⏩", "region.seekTo(time + 10)", seekBy(10), canSeek);
+        add("🔇 Mute", "region.mute()", () => region.mute(), canSound);
+        add("🔊 Unmute", "region.unmute()", () => region.unmute(), canSound);
+        add("Toggle sound", "region.toggleMute()", () => region.toggleMute(), canSound);
+
+        const volume = document.createElement("input");
+        volume.type = "range";
+        volume.min = "0";
+        volume.max = "1";
+        volume.step = "0.05";
+        volume.value = "1";
+        volume.title = "region.setVolume(0..1)";
+        volume.setAttribute("aria-label", "Volume");
+        volume.oninput = () => region.setVolume(Number(volume.value));
+        const status = document.createElement("output");
+        host.append(volume, status);
+
+        const refresh = () => {
+            for (const {b, can} of items) b.disabled = !can();
+            volume.disabled = !canSound();
+            if (region.volume !== null && document.activeElement !== volume) volume.value = String(region.volume);
+            status.textContent = `${region.playerState ?? "—"} · ${fmt(region.time) || "—"} / ${fmt(region.duration) || "—"}`
+                + (region.canMute ? ` · muted=${region.muted ?? "?"} · volume=${region.volume ?? "?"}` : " · no sound control");
+        };
+        for (const type of ["change", "state", "sound", "time"]) region.on(type, refresh);
         refresh();
     }
 
@@ -1049,6 +1130,11 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
         return lp;
     });
 
+    // ═══════════ 11. PLAYER CONTROLS (scoped: before the global one) ═══════════
+    const lpCtl = new LinkPlayer({scope: "sec-ctl", tooltip: false, ...base("11-ctl")});
+    track(lpCtl, "player-ctl-yt", "player-ctl-ok");
+    lpCtl.on("sound", (e) => log("11-ctl", "sound", `${e.region.name} · muted=${e.muted} · volume=${e.volume ?? "?"}`));
+
     // ═══════════ 7. SCOPED then GLOBAL (order matters) ═══════════
     const lpScoped = new LinkPlayer({
         scope: "zone-scoped",
@@ -1072,6 +1158,10 @@ new LinkPlayer({ scope: "sec-defs", definitions });</code></pre>
     for (const host of document.querySelectorAll("[data-sound]")) {
         const region = regions.get(host.dataset.sound);
         if (region) mountSound(host, region);
+    }
+    for (const host of document.querySelectorAll("[data-player-controls]")) {
+        const region = regions.get(host.dataset.playerControls);
+        region ? mountPlayerControls(host, region) : (host.textContent = `(no region “${host.dataset.playerControls}”)`);
     }
     for (const host of document.querySelectorAll("[data-info]")) {
         const region = regions.get(host.dataset.info);

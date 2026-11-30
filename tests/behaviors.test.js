@@ -10,6 +10,28 @@ import {PersistenceBehavior} from "../src/behaviors/PersistenceBehavior.js";
 import {ActiveLinkBehavior} from "../src/behaviors/ActiveLinkBehavior.js";
 import {MemoryStore} from "../src/utils/storage.js";
 import {FullscreenBehavior} from "../src/behaviors/FullscreenBehavior.js";
+import {LoopBehavior} from "../src/behaviors/LoopBehavior.js";
+import {Emitter} from "../src/utils/Emitter.js";
+
+/** A region reduced to what the behavior uses. */
+function makeRegion({current = {isPlaylist: false}, canGoNextItem = false} = {}) {
+    const events = new Emitter();
+    return {
+        current,
+        canGoNextItem,
+        on: vi.fn((type, handler) => events.on(type, handler)),
+        seekTo: vi.fn(),
+        selectItem: vi.fn(),
+        say: (state) => events.emit("state", {state}),
+        listeners: () => events
+    };
+}
+
+function setup({enabled = true, region = makeRegion()} = {}) {
+    const loop = new LoopBehavior({enabled});
+    loop.attach(region);
+    return {loop, region};
+}
 
 vi.mock("../src/utils/fullscreen.js", () => ({
     canFullscreen: vi.fn(),
@@ -1002,3 +1024,240 @@ describe('FullscreenBehavior',()=>{
         });
     });
 })
+
+
+
+/* ------------------------------------------------------------------ */
+/* LoopBehavior                                                 */
+/* ------------------------------------------------------------------ */
+
+describe('LoopBehavior',()=>{
+
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+    });
+
+    describe("state", () => {
+        it("is off by default", () => {
+            expect(new LoopBehavior().enabled).toBe(false);
+        });
+
+        it("can start on", () => {
+            expect(new LoopBehavior({enabled: true}).enabled).toBe(true);
+        });
+
+        it("coerces the option to a boolean", () => {
+            expect(new LoopBehavior({enabled: 1}).enabled).toBe(true);
+            expect(new LoopBehavior({enabled: ""}).enabled).toBe(false);
+        });
+
+        it("set() returns the new state", () => {
+            const loop = new LoopBehavior();
+
+            expect(loop.set(true)).toBe(true);
+            expect(loop.set(false)).toBe(false);
+        });
+
+        it("enable(), disable() and toggle() change the state", () => {
+            const loop = new LoopBehavior();
+
+            expect(loop.enable()).toBe(true);
+            expect(loop.disable()).toBe(false);
+            expect(loop.toggle()).toBe(true);
+            expect(loop.toggle()).toBe(false);
+        });
+    });
+
+    describe("change event", () => {
+        it("notifies { enabled } when the state changes", () => {
+            const loop = new LoopBehavior();
+            const seen = [];
+            loop.on("change", (e) => seen.push(e.enabled));
+
+            loop.enable();
+            loop.disable();
+
+            expect(seen).toEqual([true, false]);
+        });
+
+        it("does not notify when the state is already the asked one", () => {
+            const loop = new LoopBehavior({enabled: true});
+            const handler = vi.fn();
+            loop.on("change", handler);
+
+            loop.set(true);
+            loop.enable();
+
+            expect(handler).not.toHaveBeenCalled();
+        });
+
+        it("on() returns a function that unsubscribes", () => {
+            const loop = new LoopBehavior();
+            const handler = vi.fn();
+            const off = loop.on("change", handler);
+
+            off();
+            loop.enable();
+
+            expect(handler).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("a single video", () => {
+        it("restarts at 0:00 and plays when it ends", () => {
+            const {region} = setup();
+
+            region.say("ended");
+
+            expect(region.seekTo).toHaveBeenCalledTimes(1);
+            expect(region.seekTo).toHaveBeenCalledWith(0, {play: true});
+            expect(region.selectItem).not.toHaveBeenCalled();
+        });
+
+        it("does nothing while disabled", () => {
+            const {region} = setup({enabled: false});
+
+            region.say("ended");
+
+            expect(region.seekTo).not.toHaveBeenCalled();
+        });
+
+        it("follows the switch at any time", () => {
+            const {loop, region} = setup({enabled: false});
+
+            loop.enable();
+            region.say("ended");
+            expect(region.seekTo).toHaveBeenCalledTimes(1);
+
+            loop.disable();
+            vi.advanceTimersByTime(5000);
+            region.say("ended");
+            expect(region.seekTo).toHaveBeenCalledTimes(1);
+        });
+
+        it("ignores the other states", () => {
+            const {region} = setup();
+
+            region.say("playing");
+            region.say("paused");
+
+            expect(region.seekTo).not.toHaveBeenCalled();
+        });
+
+        it("does nothing when the region shows nothing", () => {
+            const {region} = setup({region: makeRegion({current: null})});
+
+            region.say("ended");
+
+            expect(region.seekTo).not.toHaveBeenCalled();
+            expect(region.selectItem).not.toHaveBeenCalled();
+        });
+    });
+
+    describe("a list / playlist", () => {
+        it("lets the player go on while there is a next item", () => {
+            const {region} = setup({region: makeRegion({current: {isPlaylist: true}, canGoNextItem: true})});
+
+            region.say("ended");
+
+            expect(region.selectItem).not.toHaveBeenCalled();
+            expect(region.seekTo).not.toHaveBeenCalled();
+        });
+
+        it("starts again at the first item when the last one ends", () => {
+            const {region} = setup({region: makeRegion({current: {isPlaylist: true}, canGoNextItem: false})});
+
+            region.say("ended");
+
+            expect(region.selectItem).toHaveBeenCalledTimes(1);
+            expect(region.selectItem).toHaveBeenCalledWith(0, {autoplay: true});
+            expect(region.seekTo).not.toHaveBeenCalled();
+        });
+
+        it("reads canGoNextItem when the video ends, not when it is attached", () => {
+            const region = makeRegion({current: {isPlaylist: true}, canGoNextItem: true});
+            setup({region});
+
+            region.say("ended");
+            expect(region.selectItem).not.toHaveBeenCalled();
+
+            region.canGoNextItem = false;
+            vi.advanceTimersByTime(1000);
+            region.say("ended");
+            expect(region.selectItem).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("protection against a broken video", () => {
+        it("restarts only once for two endings closer than 1 second", () => {
+            const {region} = setup();
+
+            region.say("ended");
+            vi.advanceTimersByTime(999);
+            region.say("ended");
+
+            expect(region.seekTo).toHaveBeenCalledTimes(1);
+        });
+
+        it("restarts again once the gap has passed", () => {
+            const {region} = setup();
+
+            region.say("ended");
+            vi.advanceTimersByTime(1000);
+            region.say("ended");
+
+            expect(region.seekTo).toHaveBeenCalledTimes(2);
+        });
+
+        it("an ending ignored because disabled does not start the gap", () => {
+            const {loop, region} = setup({enabled: false});
+
+            region.say("ended");
+            loop.enable();
+            region.say("ended");
+
+            expect(region.seekTo).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("attach() / dispose()", () => {
+        it("listens to the state event of the region", () => {
+            const {region} = setup();
+
+            expect(region.on).toHaveBeenCalledWith("state", expect.any(Function));
+        });
+
+        it("dispose() stops listening to the region", () => {
+            const {loop, region} = setup();
+
+            loop.dispose();
+            region.say("ended");
+
+            expect(region.seekTo).not.toHaveBeenCalled();
+        });
+
+        it("dispose() removes the change subscribers", () => {
+            const {loop} = setup({enabled: false});
+            const handler = vi.fn();
+            loop.on("change", handler);
+
+            loop.dispose();
+            loop.enable();
+
+            expect(handler).not.toHaveBeenCalled();
+        });
+
+        it("dispose() twice does not throw", () => {
+            const {loop} = setup();
+
+            loop.dispose();
+
+            expect(() => loop.dispose()).not.toThrow();
+        });
+    });
+});

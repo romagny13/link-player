@@ -13,6 +13,20 @@ export const OkruBridgeEvent = Object.freeze({
 });
 
 /**
+ * How commands are sent to the iframe.
+ *
+ *   "embed"  the OK.ru embed itself. Its receiver reads `e.data.action` on an OBJECT (not a JSON string):
+ *              { action: "play" | "pause" | "stop" | "mute" | "unmute" }
+ *              { action: "volume", value }
+ *              { action: "seek", time }
+ *   "relay"  our own relay page (okruEmbedBaseUrl): a JSON string `{ method, args }`.
+ */
+export const OkruProtocol = Object.freeze({
+    Embed: "embed",
+    Relay: "relay"
+});
+
+/**
  * @typedef {(
  *   | { type: "ready" }
  *   | { type: "videoPlay" }
@@ -38,17 +52,36 @@ export const OkruBridgeEvent = Object.freeze({
 export class OkruIframeBridge {
     #iframe;
     #window;
+    #protocol;
     #listeners = new Map(); // onEvent -> Set of event types, or null for every typed event
     #connected = false;
-    #ready = false;
+    #ready = false;       // the player sent a message: it is alive
+    #loaded;              // the iframe document is loaded: the embed can receive commands (even before it plays)
     #readySrc = null;
     #loading = false;
     #queue = [];
     #known = {}; // last notified volume and muted
 
-    constructor(iframe, { window = globalThis } = {}) {
+    /**
+     * @param {HTMLIFrameElement} iframe
+     * @param {object} [options]
+     * @param {Window} [options.window]
+     * @param {"embed"|"relay"} [options.protocol] How commands are encoded (default: the OK.ru embed).
+     * @param {boolean} [options.loaded] The iframe is already loaded (an adopted iframe: its `load` event is gone).
+     *   A new iframe starts unloaded and becomes loaded on its `load` event.
+     */
+    constructor(iframe, { window = globalThis, protocol = OkruProtocol.Embed, loaded = false } = {}) {
+        if (protocol !== OkruProtocol.Embed && protocol !== OkruProtocol.Relay) {
+            throw new TypeError(`Invalid protocol '${protocol}': expected "embed" or "relay".`);
+        }
         this.#iframe = iframe;
         this.#window = window;
+        this.#protocol = protocol;
+        this.#loaded = loaded;
+    }
+
+    get protocol() {
+        return this.#protocol;
     }
 
     /**
@@ -80,8 +113,10 @@ export class OkruIframeBridge {
         this.#listeners.clear();
     }
 
+    /** The src is about to change: forget what the previous document told us and wait for the new one. */
     resetState() {
         this.#ready = false;
+        this.#loaded = false;
         this.#readySrc = null;
         this.#known = {};
         this.#queue.length = 0;
@@ -90,6 +125,10 @@ export class OkruIframeBridge {
 
     #onIframeLoaded = () => {
         this.#loading = false;
+        this.#loaded = true;
+        // The embed reads commands as soon as its page is loaded, even before the video starts
+        // (the player sends no message until then): do not wait for a message to send what was queued.
+        if (this.#protocol === OkruProtocol.Embed) this.#flush();
         if (this.#iframe.src === this.#readySrc) return;
         this.#ready = false;
         this.#known = {};
@@ -177,8 +216,12 @@ export class OkruIframeBridge {
         if (this.#ready) return;
         this.#ready = true;
         this.#readySrc = this.#iframe.src;
-        this.#queue.splice(0).forEach((m) => this.send(m));
+        this.#flush();
         this.#emit({ type: OkruBridgeEvent.Ready });
+    }
+
+    #flush() {
+        this.#queue.splice(0).forEach((message) => this.send(message));
     }
 
     /** Sends an event to the subscribers that want it; a failing subscriber does not break the others. */
@@ -196,20 +239,48 @@ export class OkruIframeBridge {
         }
     }
 
+    /**
+     * Sends a command, or keeps it until the iframe can receive it.
+     * `func` is the name of the command, `args` its single argument:
+     *   command("play") · command("pause") · command("stop") · command("mute") · command("unmute")
+     *   command("volume", 0.5)      volume 0..1
+     *   command("seek", 90)         seconds
+     */
     command(func, args = null) {
-        const message = { method: func, args };
-        if (this.#ready) {
+        const message = this.#encode(func, args);
+        if (this.#canSend()) {
             this.send(message);
         } else {
             this.#queue.push(message);
         }
     }
 
+    /** The OK.ru embed can receive once its page is loaded; the relay only once it has talked (it is our own page). */
+    #canSend() {
+        return this.#ready || (this.#protocol === OkruProtocol.Embed && this.#loaded);
+    }
+
+    #encode(func, args) {
+        if (this.#protocol === OkruProtocol.Relay) return { method: func, args };
+        switch (func) {
+            case "volume":
+                return { action: "volume", value: args };
+            case "seek":
+                return { action: "seek", time: args };
+            default:
+                return { action: func };
+        }
+    }
+
+    /**
+     * Posts a message as it is. Embed: the OBJECT (the receiver reads `e.data.action`: a JSON string would give
+     * `undefined` and be ignored). Relay: a JSON string. A string given by the caller is always sent untouched.
+     */
     send(message) {
-        this.#iframe.contentWindow?.postMessage(
-            typeof message === "string" ? message : JSON.stringify(message),
-            this.#getTargetOrigin()
-        );
+        const payload = typeof message === "string" || this.#protocol === OkruProtocol.Embed
+            ? message
+            : JSON.stringify(message);
+        this.#iframe.contentWindow?.postMessage(payload, this.#getTargetOrigin());
     }
 
     #getTargetOrigin() {

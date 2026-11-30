@@ -268,7 +268,8 @@ a[data-link]:hover {
 }
 
 /* ───────── Barre de boutons ───────── */
-[data-controls] {
+[data-controls],
+[data-player-controls] {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -432,6 +433,20 @@ output {
     border-left: 3px solid var(--accent);
     border-radius: var(--radius-s);
     font-size: .9rem;
+}
+
+[data-player-controls] input[type="range"] {
+    width: 7rem;
+    padding: 0;
+    accent-color: var(--accent);
+}
+
+[data-player-controls] input:disabled {
+    opacity: .4;
+}
+
+[data-player-controls] output {
+    margin-left: auto;
 }
 
 /* ───────── Journal ───────── */

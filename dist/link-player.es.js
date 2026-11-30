@@ -952,6 +952,9 @@ var Region = class {
 	setVolume(volume) {
 		this.#view?.setVolume(Math.min(1, Math.max(0, Number(volume) || 0)));
 	}
+	command(name, args = null) {
+		return this.#view?.command(name, args) ?? false;
+	}
 	dispose() {
 		this.detach();
 		for (const behavior of this.#behaviors) behavior.dispose?.(this);
@@ -2584,6 +2587,10 @@ var MediaView = class {
 	selectItem(info, index, { autoplay = true } = {}) {
 		if (autoplay) this.playAt(index);
 	}
+	/** Sends a raw command to the player. Returns false when this view cannot. Provider-specific names: it is an escape hatch. */
+	command(name, args = null) {
+		return false;
+	}
 	dispose() {
 		this.#listeners.clear();
 		this.#root = null;
@@ -2941,6 +2948,11 @@ var YouTubeView = class extends MediaView {
 	}
 	setVolume(volume) {
 		this.#bridge?.command("setVolume", [Math.round(volume * 100)]);
+	}
+	command(name, args = null) {
+		if (!this.#bridge) return false;
+		this.#bridge.command(name, args);
+		return true;
 	}
 	dispose() {
 		this.#bridge?.disconnect();
@@ -3329,6 +3341,19 @@ var OkruBridgeEvent = Object.freeze({
 	Message: "message"
 });
 /**
+* How commands are sent to the iframe.
+*
+*   "embed"  the OK.ru embed itself. Its receiver reads `e.data.action` on an OBJECT (not a JSON string):
+*              { action: "play" | "pause" | "stop" | "mute" | "unmute" }
+*              { action: "volume", value }
+*              { action: "seek", time }
+*   "relay"  our own relay page (okruEmbedBaseUrl): a JSON string `{ method, args }`.
+*/
+var OkruProtocol = Object.freeze({
+	Embed: "embed",
+	Relay: "relay"
+});
+/**
 * @typedef {(
 *   | { type: "ready" }
 *   | { type: "videoPlay" }
@@ -3354,16 +3379,32 @@ var OkruBridgeEvent = Object.freeze({
 var OkruIframeBridge = class {
 	#iframe;
 	#window;
+	#protocol;
 	#listeners = /* @__PURE__ */ new Map();
 	#connected = false;
 	#ready = false;
+	#loaded;
 	#readySrc = null;
 	#loading = false;
 	#queue = [];
 	#known = {};
-	constructor(iframe, { window = globalThis } = {}) {
+	/**
+	* @param {HTMLIFrameElement} iframe
+	* @param {object} [options]
+	* @param {Window} [options.window]
+	* @param {"embed"|"relay"} [options.protocol] How commands are encoded (default: the OK.ru embed).
+	* @param {boolean} [options.loaded] The iframe is already loaded (an adopted iframe: its `load` event is gone).
+	*   A new iframe starts unloaded and becomes loaded on its `load` event.
+	*/
+	constructor(iframe, { window = globalThis, protocol = OkruProtocol.Embed, loaded = false } = {}) {
+		if (protocol !== OkruProtocol.Embed && protocol !== OkruProtocol.Relay) throw new TypeError(`Invalid protocol '${protocol}': expected "embed" or "relay".`);
 		this.#iframe = iframe;
 		this.#window = window;
+		this.#protocol = protocol;
+		this.#loaded = loaded;
+	}
+	get protocol() {
+		return this.#protocol;
 	}
 	/**
 	* Adds a subscriber. The same function is never added twice: subscribing it again replaces its filter.
@@ -3391,8 +3432,10 @@ var OkruIframeBridge = class {
 		this.#iframe.removeEventListener("load", this.#onIframeLoaded);
 		this.#listeners.clear();
 	}
+	/** The src is about to change: forget what the previous document told us and wait for the new one. */
 	resetState() {
 		this.#ready = false;
+		this.#loaded = false;
 		this.#readySrc = null;
 		this.#known = {};
 		this.#queue.length = 0;
@@ -3400,6 +3443,8 @@ var OkruIframeBridge = class {
 	}
 	#onIframeLoaded = () => {
 		this.#loading = false;
+		this.#loaded = true;
+		if (this.#protocol === OkruProtocol.Embed) this.#flush();
 		if (this.#iframe.src === this.#readySrc) return;
 		this.#ready = false;
 		this.#known = {};
@@ -3486,8 +3531,11 @@ var OkruIframeBridge = class {
 		if (this.#ready) return;
 		this.#ready = true;
 		this.#readySrc = this.#iframe.src;
-		this.#queue.splice(0).forEach((m) => this.send(m));
+		this.#flush();
 		this.#emit({ type: OkruBridgeEvent.Ready });
+	}
+	#flush() {
+		this.#queue.splice(0).forEach((message) => this.send(message));
 	}
 	/** Sends an event to the subscribers that want it; a failing subscriber does not break the others. */
 	#emit(event) {
@@ -3500,16 +3548,46 @@ var OkruIframeBridge = class {
 			}
 		}
 	}
+	/**
+	* Sends a command, or keeps it until the iframe can receive it.
+	* `func` is the name of the command, `args` its single argument:
+	*   command("play") · command("pause") · command("stop") · command("mute") · command("unmute")
+	*   command("volume", 0.5)      volume 0..1
+	*   command("seek", 90)         seconds
+	*/
 	command(func, args = null) {
-		const message = {
+		const message = this.#encode(func, args);
+		if (this.#canSend()) this.send(message);
+		else this.#queue.push(message);
+	}
+	/** The OK.ru embed can receive once its page is loaded; the relay only once it has talked (it is our own page). */
+	#canSend() {
+		return this.#ready || this.#protocol === OkruProtocol.Embed && this.#loaded;
+	}
+	#encode(func, args) {
+		if (this.#protocol === OkruProtocol.Relay) return {
 			method: func,
 			args
 		};
-		if (this.#ready) this.send(message);
-		else this.#queue.push(message);
+		switch (func) {
+			case "volume": return {
+				action: "volume",
+				value: args
+			};
+			case "seek": return {
+				action: "seek",
+				time: args
+			};
+			default: return { action: func };
+		}
 	}
+	/**
+	* Posts a message as it is. Embed: the OBJECT (the receiver reads `e.data.action`: a JSON string would give
+	* `undefined` and be ignored). Relay: a JSON string. A string given by the caller is always sent untouched.
+	*/
 	send(message) {
-		this.#iframe.contentWindow?.postMessage(typeof message === "string" ? message : JSON.stringify(message), this.#getTargetOrigin());
+		const payload = typeof message === "string" || this.#protocol === OkruProtocol.Embed ? message : JSON.stringify(message);
+		this.#iframe.contentWindow?.postMessage(payload, this.#getTargetOrigin());
 	}
 	#getTargetOrigin() {
 		try {
@@ -3533,6 +3611,7 @@ var OkruView = class extends MediaView {
 	/** @type {{ id: string, info: object|null }[]} a single video is a list of one */
 	#items = [];
 	#index = 0;
+	#started = false;
 	/**
 	* @param {OkruEmbedSrcBuilder} options.urlBuilder
 	* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
@@ -3548,7 +3627,7 @@ var OkruView = class extends MediaView {
 		}
 	}
 	get canMute() {
-		return false;
+		return true;
 	}
 	load(info, { autoplay = false, index = 0 } = {}) {
 		this.#items = info instanceof VideoListInfo ? info.videoIds.map((id, i) => ({
@@ -3561,6 +3640,7 @@ var OkruView = class extends MediaView {
 		this.#show(index, autoplay);
 	}
 	play() {
+		if (!this.#started && this.#items.length) return this.#show(this.#index, true);
 		this.#bridge?.command("play");
 	}
 	pause() {
@@ -3576,8 +3656,14 @@ var OkruView = class extends MediaView {
 		this.#show(index, true);
 	}
 	seekTo(seconds, { play = true } = {}) {
+		if (this.#started && this.#bridge) {
+			this.#bridge.command("seek", seconds);
+			if (play) this.play();
+			return;
+		}
 		const item = this.#items[this.#index];
 		if (!item || !this.root) return;
+		this.#started = false;
 		this.#bridge.resetState();
 		this.root.src = this.#urlBuilder.build({
 			videoId: item.id,
@@ -3585,14 +3671,31 @@ var OkruView = class extends MediaView {
 			startSeconds: seconds
 		});
 	}
+	mute() {
+		this.#bridge?.command("mute");
+	}
+	unmute() {
+		this.#bridge?.command("unmute");
+	}
+	setVolume(volume) {
+		this.#bridge?.command("volume", volume);
+	}
+	command(name, args = null) {
+		if (!this.#bridge) return false;
+		this.#bridge.command(name, args);
+		return true;
+	}
 	dispose() {
 		this.#bridge?.disconnect();
 		this.#bridge = null;
+		this.#items = [];
+		this.#started = false;
 		super.dispose();
 	}
 	#show(index, autoplay) {
 		const item = this.#items[index];
 		if (!item) return;
+		this.#started = false;
 		this.#index = index;
 		const src = this.#urlBuilder.build({
 			videoId: item.id,
@@ -3627,17 +3730,22 @@ var OkruView = class extends MediaView {
 	}
 	#onBridgeEvent(e) {
 		switch (e.type) {
-			case OkruBridgeEvent.VideoPlay: return this.emit({
-				type: "state",
-				state: "playing",
-				index: this.#index
-			});
-			case OkruBridgeEvent.VideoPause: return this.emit({
-				type: "state",
-				state: "paused",
-				index: this.#index
-			});
+			case OkruBridgeEvent.VideoPlay:
+				this.#started = true;
+				return this.emit({
+					type: "state",
+					state: "playing",
+					index: this.#index
+				});
+			case OkruBridgeEvent.VideoPause:
+				this.#started = true;
+				return this.emit({
+					type: "state",
+					state: "paused",
+					index: this.#index
+				});
 			case OkruBridgeEvent.VideoEnded:
+				this.#started = false;
 				this.emit({
 					type: "state",
 					state: "ended",
@@ -5033,6 +5141,81 @@ function tooltipData(info) {
 		thumbnail: first?.thumbnail || null
 	};
 }
+// src/behaviors/LoopBehavior.js
+/** Two restarts closer than this are treated as a broken video that "ends" at once: stop looping it. */
+var MIN_RESTART_GAP_MS = 1e3;
+/**
+* ROLE: replay when the video ends, and let the page switch it on and off.
+*
+* What "replay" means:
+*  - a single video: back to 0:00 and play;
+*  - a list / playlist: nothing while there is a next item (the player goes on by itself); when the LAST item
+*    ends, the list starts again at its first item. (A list whose length is unknown never loops: the last item
+*    cannot be told.)
+*
+* The behavior owns its state and its API, the region stays untouched:
+*   const loop = new LoopBehavior();
+*   region.use(loop);
+*   loop.toggle();                       // a button
+*   loop.on("change", ({enabled}) => …); // keep the button in sync
+*
+* It only uses the public API of the region (the `state` event, seekTo, selectItem, canGoNextItem).
+*/
+var LoopBehavior = class {
+	#region = null;
+	#enabled;
+	#events = new Emitter();
+	#off = [];
+	#lastRestart = 0;
+	/** @param {{enabled?: boolean}} [options] enabled: looping is on from the start (default: off). */
+	constructor({ enabled = false } = {}) {
+		this.#enabled = Boolean(enabled);
+	}
+	get enabled() {
+		return this.#enabled;
+	}
+	/** @returns {boolean} the new state. */
+	set(enabled) {
+		const next = Boolean(enabled);
+		if (next !== this.#enabled) {
+			this.#enabled = next;
+			this.#events.emit("change", { enabled: next });
+		}
+		return this.#enabled;
+	}
+	enable() {
+		return this.set(true);
+	}
+	disable() {
+		return this.set(false);
+	}
+	toggle() {
+		return this.set(!this.#enabled);
+	}
+	/** `change` → `{enabled}`. @returns {() => void} unsubscribe */
+	on(type, handler) {
+		return this.#events.on(type, handler);
+	}
+	attach(region) {
+		this.#region = region;
+		this.#off.push(region.on("state", ({ state }) => state === "ended" && this.#onEnded()));
+	}
+	dispose() {
+		this.#off.forEach((off) => off());
+		this.#off.length = 0;
+		this.#events.clear();
+		this.#region = null;
+	}
+	#onEnded() {
+		const region = this.#region;
+		if (!this.#enabled || !region?.current) return;
+		if (region.canGoNextItem) return;
+		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS) return;
+		this.#lastRestart = Date.now();
+		if (region.current.isPlaylist) region.selectItem(0, { autoplay: true });
+		else region.seekTo(0, { play: true });
+	}
+};
 // src/ui/panel/groupBySeason.js
 var SEASON_RE = /\b(?:saison|season)\s*0*(\d{1,3})\b|\bs0*(\d{1,2})(?:\b|(?=e\d))/i;
 /**
@@ -5083,6 +5266,6 @@ function groupBySeason(items, counts = null) {
 	});
 	return groups.length > 1 ? groups : null;
 }
-export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeDataApi, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
+export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeDataApi, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
 
 //# sourceMappingURL=link-player.es.js.map

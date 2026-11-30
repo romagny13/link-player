@@ -298,7 +298,7 @@ describe("PanelRenderer", () => {
     });
 
     describe("open / close / toggle", () => {
-        it("close doit fermer le panel et afficher le toggle", () => {
+        it("close doit fermer le panel, le toggle reste dans le DOM et indique qu'il est fermé", () => {
             renderer.render({
                 host,
                 iframe,
@@ -307,8 +307,12 @@ describe("PanelRenderer", () => {
 
             host.querySelector(".lp-close").click();
 
+            const toggle = host.querySelector(".lp-toggle");
             expect(host.querySelector(".lp-panel").dataset.open).toBe("false");
-            expect(host.querySelector(".lp-toggle").hidden).toBe(false);
+            expect(toggle.hidden).toBe(false);
+            expect(toggle.dataset.open).toBe("false");
+            expect(toggle.getAttribute("aria-expanded")).toBe("false");
+            expect(toggle.title).toBe("Show playlist");
         });
 
         it("toggle doit rouvrir le panel", () => {
@@ -319,10 +323,26 @@ describe("PanelRenderer", () => {
                 info: makeInfo([{ title: "A" }]),
             });
 
-            host.querySelector(".lp-toggle").click();
+            const toggle = host.querySelector(".lp-toggle");
+            toggle.click();
 
             expect(host.querySelector(".lp-panel").dataset.open).toBe("true");
-            expect(host.querySelector(".lp-toggle").hidden).toBe(true);
+            expect(toggle.hidden).toBe(false);          // jamais masqué : c'est le CSS qui le montre au survol
+            expect(toggle.dataset.open).toBe("true");
+            expect(toggle.getAttribute("aria-expanded")).toBe("true");
+            expect(toggle.title).toBe("Hide playlist");
+        });
+
+        it("toggle referme le panel quand il est ouvert", () => {
+            renderer.render({
+                host,
+                iframe,
+                info: makeInfo([{ title: "A" }]),
+            });
+
+            host.querySelector(".lp-toggle").click();
+
+            expect(host.querySelector(".lp-panel").dataset.open).toBe("false");
         });
     });
 
@@ -410,7 +430,7 @@ describe("PanelRenderer", () => {
             );
 
             expect(widths.clear).toHaveBeenCalled();
-            expect(host.style.getPropertyValue("--lp-w")).toBe("176px");
+            expect(host.style.getPropertyValue("--lp-w")).toBe("200px");
         });
 
         it("flèches clavier doivent ajuster la largeur et appeler widths.set", () => {

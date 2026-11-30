@@ -429,6 +429,8 @@ export class Region {
         this.#view?.setVolume(Math.min(1, Math.max(0, Number(volume) || 0)));
     }
 
+    command(name, args = null) { return this.#view?.command(name, args) ?? false; }
+
     dispose() {
         this.detach();
         for (const behavior of this.#behaviors) behavior.dispose?.(this);

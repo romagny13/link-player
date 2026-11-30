@@ -112,8 +112,14 @@ export class YouTubeView extends MediaView {
     }
 
     mute() { this.#bridge?.command("mute"); }
-    unmute() { this.#bridge?.command("unMute"); }   // "unMute" avec un M majuscule
+    unmute() { this.#bridge?.command("unMute"); }
     setVolume(volume) { this.#bridge?.command("setVolume", [Math.round(volume * 100)]); }
+
+    command(name, args = null) {
+        if (!this.#bridge) return false;
+        this.#bridge.command(name, args);
+        return true;
+    }
 
     dispose() {
         this.#bridge?.disconnect();

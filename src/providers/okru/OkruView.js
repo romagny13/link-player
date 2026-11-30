@@ -17,6 +17,7 @@ export class OkruView extends MediaView {
     /** @type {{ id: string, info: object|null }[]} a single video is a list of one */
     #items = [];
     #index = 0;
+    #started = false;
 
     /**
      * @param {OkruEmbedSrcBuilder} options.urlBuilder
@@ -35,7 +36,7 @@ export class OkruView extends MediaView {
     }
 
     get canMute() {
-        return false;
+        return true;
     }
 
     load(info, {autoplay = false, index = 0} = {}) {
@@ -46,6 +47,7 @@ export class OkruView extends MediaView {
     }
 
     play() {
+        if (!this.#started && this.#items.length) return this.#show(this.#index, true);
         this.#bridge?.command("play");
     }
 
@@ -66,8 +68,16 @@ export class OkruView extends MediaView {
     }
 
     seekTo(seconds, {play = true} = {}) {
+        if (this.#started && this.#bridge) {
+            this.#bridge.command("seek", seconds);
+            if (play) this.play();
+            return;
+        }
+
+        // not started
         const item = this.#items[this.#index];
         if (!item || !this.root) return;
+        this.#started = false;
         this.#bridge.resetState();
         this.root.src = this.#urlBuilder.build({
             videoId: item.id,
@@ -76,15 +86,28 @@ export class OkruView extends MediaView {
         });
     }
 
+    mute()   { this.#bridge?.command("mute"); }
+    unmute() { this.#bridge?.command("unmute"); }
+    setVolume(volume) { this.#bridge?.command("volume", volume); }
+
+    command(name, args = null) {
+        if (!this.#bridge) return false;
+        this.#bridge.command(name, args);
+        return true;
+    }
+
     dispose() {
         this.#bridge?.disconnect();
         this.#bridge = null;
+        this.#items = [];
+        this.#started = false;
         super.dispose();
     }
 
     #show(index, autoplay) {
         const item = this.#items[index];
         if (!item) return;
+        this.#started = false;
         this.#index = index;
         const src = this.#urlBuilder.build({
             videoId: item.id,
@@ -116,10 +139,13 @@ export class OkruView extends MediaView {
     #onBridgeEvent(e) {
         switch (e.type) {
             case OkruBridgeEvent.VideoPlay:
+                this.#started = true;
                 return this.emit({type: "state", state: "playing", index: this.#index});
             case OkruBridgeEvent.VideoPause:
+                this.#started = true;
                 return this.emit({type: "state", state: "paused", index: this.#index});
             case OkruBridgeEvent.VideoEnded:
+                this.#started = false;
                 this.emit({type: "state", state: "ended", index: this.#index});
                 if (this.#index + 1 < this.#items.length) this.next();
                 return;
