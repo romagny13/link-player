@@ -23,7 +23,6 @@ const EMBED_PATH = /^\/(?:player\/v1|embed\/v2|embed)\/(\d+)\/?$/;
  * @param {object} [options] Booleans, each one maps to a player parameter (see FLAGS):
  *   controls, progressBar, playButton, volumeControl, fullscreenButton, timestamp, musicInfo,
  *   description, rel, nativeContextMenu, closedCaption. Left undefined: the player's own default.
- *   `rel` is false by default (no related videos at the end).
  *   What a region asks (fullscreen: false, controls: false) always wins over these options.
  */
 export class TikTokEmbedSrcBuilder {

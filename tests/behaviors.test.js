@@ -667,7 +667,11 @@ describe("PersistenceBehavior", () => {
 
 describe("PanelBehavior", () => {
     const makePanel = () => ({render: vi.fn(), setCurrent: vi.fn(), clear: vi.fn(), destroy: vi.fn()});
-    const playlist = () => ({key: "youtube:list:a,b", isPlaylist: true});
+    const playlist = () => ({
+        key: "youtube:list:a,b",
+        isPlaylist: true,
+        videos: [{title: "A"}, {title: "B"}]
+    });
     const single = () => ({key: "youtube:a", isPlaylist: false});
 
     function setup() {
@@ -789,6 +793,70 @@ describe("PanelBehavior", () => {
 
         expect(panel.destroy).toHaveBeenCalledTimes(1);
         expect(region.hookCount()).toBe(0);
+    });
+
+    it("does not draw a playlist whose items are not known yet", () => {
+        const {panel, region, ctx} = setup();
+
+        region.run(ctx({info: {...playlist(), videos: []}}));
+
+        expect(panel.render).not.toHaveBeenCalled();
+        expect(panel.clear).not.toHaveBeenCalled();
+    });
+
+    it("draws the panel once the metadata of the playlist has arrived", () => {
+        const {panel, region, ctx} = setup();
+        const info = {...playlist(), videos: []};
+
+        region.run(ctx({info}));
+        expect(panel.render).not.toHaveBeenCalled();
+
+        info.videos = [{title: "A"}, {title: "B"}];
+        region.run(ctx({info, reason: "meta"}));
+
+        expect(panel.render).toHaveBeenCalledTimes(1);
+    });
+
+    it("clears the panel when the playlist ends up without items", () => {
+        const {panel, region, ctx} = setup();
+        const first = ctx();
+        region.run(first);
+        panel.clear.mockClear();
+
+        region.run({...first, info: {...first.info, videos: []}});
+
+        expect(panel.clear).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not draw the panel when the region disables it", () => {
+        const {panel, region, ctx} = setup();
+        region.panelEnabled = false;
+
+        region.run(ctx());
+
+        expect(panel.render).not.toHaveBeenCalled();
+    });
+
+    it("clears a drawn panel when the region disables it afterwards", () => {
+        const {panel, region, ctx} = setup();
+        region.run(ctx());
+        panel.clear.mockClear();
+
+        region.panelEnabled = false;
+        region.run(ctx({reason: "item"}));
+
+        expect(panel.clear).toHaveBeenCalledTimes(1);
+    });
+
+    it("draws the panel again once the region enables it", () => {
+        const {panel, region, ctx} = setup();
+        region.panelEnabled = false;
+        region.run(ctx());
+
+        region.panelEnabled = true;
+        region.run(ctx());
+
+        expect(panel.render).toHaveBeenCalledTimes(1);
     });
 });
 

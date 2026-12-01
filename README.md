@@ -18,7 +18,7 @@ lp.on("state", ({region, state}) => { /* playing, paused, ended */ });
 
 **What you get out of the box**
 
-- **A playlist panel for YouTube embeds.** Playlists and lists of video ids get a built-in panel (resizable, collapsible, keyboard-friendly, grouped by season if you want), even on an iframe that is already in your page.
+- **A playlist panel for YouTube embeds.** Playlists and lists of video ids get a built-in panel (resizable, collapsible, keyboard-friendly, grouped by season if you want), even on an iframe that is already in your page. Not wanted? Turn it off for every region or for one container (`panel: false`, `data-panel="false"`).
 - **A clean API to drive the iframe.** Play, pause, toggle, seek, next / previous item, mute and volume, plus events (`change`, `state`, `sound`, `time`, `error`). It talks to the player through `postMessage`: no `iframe_api` script, no global callback.
 - **Smart iframe handling.** A new iframe is created only when the *info* changes. Same info + another item = a single player command (YouTube) or a `src` change (OK.ru), never a new player.
 - **Three ways to declare videos**: HTML links, JavaScript definitions, or adopted `<iframe>`s. Without JavaScript, links still open the video page.
@@ -159,7 +159,7 @@ An iframe already in the page (YouTube `embed` or OK.ru `videoembed`) is parsed,
 
 `data-*` booleans follow one rule: attribute present, `""` or `"true"` → true; absent, `"false"`, `"0"`, `"no"` → false.
 
-> `data-fullscreen` and `data-controls` are **not** link attributes: they go on the **container** of a region (see [Fullscreen](#fullscreen) and [Controls](#controls)).
+> `data-fullscreen`, `data-controls` and `data-panel` are **not** link attributes: they go on the **container** of a region (see [Fullscreen](#fullscreen), [Controls](#controls) and [Panel](#panel)).
 
 **Single videos vs lists.** `data-title`, `data-thumbnail`, `data-channel`... describe a **single video**. For a list or playlist, describe the items with `data-videos` (by position for a list; each item needs a `videoId` for a playlist), or let the YouTube Data API / OK.ru `labels=` fill them. The tooltip of a list link shows its first item.
 
@@ -224,6 +224,7 @@ new LinkPlayer({ /* all optional */ })
 | `boundaryBehavior` | `nextInfo()` / `previousInfo()` at the ends of the list: `"stop"` (default) or `"loop"` (needs 2 infos or more). Any other value throws from the constructor |
 | `fullscreen` | What regions do about fullscreen: `"native"` (default), `"host"` or `"off"` (`true` = `"native"`, `false` = `"off"`). `data-fullscreen` on a container overrides it. An invalid value throws. See [Fullscreen](#fullscreen) |
 | `controls` | `true` (default): the embed shows its own controls. `false`: they are hidden (YouTube) or made unreachable (OK.ru). `data-controls` on a container overrides it. See [Controls](#controls) |
+| `panel` | `true` (default): lists and playlists get a panel. `false`: no panel at all (no list, no toggle button). `data-panel` on a container overrides it. See [Panel](#panel) |
 | `activeClass` | Class (or array / space-separated list) put on the links of the info being shown. Default `"is-active"`; `null` or `""` disables |
 | `activeWhenPlaying` | `true`: the active class is only there while the player plays (default `false`: while the info is shown) |
 | `useStorage`, `store` | Persist `{key, index}` per region. The default store is `localStorage` when reachable, memory otherwise. `store` replaces it (`get(key)`, `set(key, value, ttlMs)`, `remove(key)`). The YouTube API cache uses the same store, so `useStorage: false` also keeps it in memory |
@@ -308,6 +309,7 @@ const region = lp.getRegion("main");
 | Visibility | `toggle()`, `show()`, `hide()` (`hide` hides the container and pauses the player; it does not stop navigation) |
 | Fullscreen | `fullscreenMode` (`"native"` \| `"host"` \| `"off"`, read from `data-fullscreen`, else the option). See [Fullscreen](#fullscreen) |
 | Controls | `controlsEnabled` (read from `data-controls`, else the option). See [Controls](#controls) |
+| Panel | `panelEnabled` (read from `data-panel`, else the option). See [Panel](#panel) |
 | Hooks | `afterNavigate(hook, {immediate})` → unsubscribe function, `use(behavior)`, `notify(reason)`, `report(error, context)`, `context(reason)` |
 | Wiring | `add(info)` (returns the info the region holds for this key), `attach(element)`, `detach()`, `adopt(iframe, info, {index, params})` |
 | Read | `name`, `element`, `view`, `current`, `currentIndex`, `currentParams`, `itemCount`, `infos`, `playerState`, `isVisible`, `canGoBack`, `canGoForward`, `canGoPreviousInfo`, `canGoNextInfo`, `canGoPreviousItem`, `canGoNextItem`, `has(key)`, `get(key)`, `isCurrent(key)` |
@@ -644,7 +646,7 @@ A behavior is `{attach(region), dispose?(region)}`. It lives as long as its regi
 | `MetaBehavior` | Completes the metadata of an info the first time it is shown (`meta` reason) |
 | `MuteBehavior` | Mutes the views of muted infos |
 | `FullscreenBehavior` | In `host` mode, the fullscreen button and `data-lp-fullscreen` on the container (see [Fullscreen](#fullscreen)) |
-| `PanelBehavior` | Draws the playlist panel and keeps it on the playing item |
+| `PanelBehavior` | Draws the playlist panel and keeps it on the playing item. Draws nothing when the region disables it (`panel`), or while the items of the list are not known yet (see [Panel](#panel)) |
 | `PersistenceBehavior` | Saves and restores `{key, index}` |
 | `ActiveLinkBehavior` | The active class on the links (only when `activeClass` is set) |
 
@@ -750,7 +752,7 @@ With `youtubeApiKey`, missing titles, channels, durations and thumbnails are fet
 - **When**: only when a *required* field (`youtubeMetaRequired`, the title by default) is empty. Then every other empty field is filled too. Playlists and video lists by default; `youtubeMetaScope: "all"` includes single videos. `lp.refreshMeta()` asks again on demand. When the metadata arrives, hooks run again with `reason: "meta"`.
 - **Cache**: in the store, 7 days for a video, 1 day for a playlist. An unavailable (private, deleted) video is simply absent from the API answer and keeps its fallback title.
 - **Failure**: a refused key or an exhausted quota disables the API for the session; a failed call logs a warning and the defaults are used. Requests time out after 3 s.
-- **Without a key**: thumbnails follow the standard `https://i.ytimg.com/vi/<id>/mqdefault.jpg` pattern, titles fall back to your data, then `fallbackTitle`. A single video has no fallback title.
+- **Without a key**: thumbnails follow the standard `https://i.ytimg.com/vi/<id>/mqdefault.jpg` pattern, titles fall back to your data, then `fallbackTitle`. A single video has no fallback title. A YouTube **playlist** (`list=`) has no known items without a key (and without `data-videos`), so it has no panel (see [Panel](#panel)).
 
 Your own resolver (`youtubeMeta`) needs `resolve(info, {force})` returning `[{id, title, description, channel, channelUrl, thumbnail, duration}]` (one item for a single video), or `null` when there is nothing to do.
 
@@ -773,7 +775,26 @@ Your own resolver (`youtubeMeta`) needs `resolve(info, {force})` returning `[{id
 
 ## UI and theming
 
-The panel appears for lists and playlists. It can be closed and reopened with a toggle button, resized (drag the left edge, arrow keys, double-click to reset), and items are keyboard-selectable (`Enter` / `Space`). Every region has its own panel.
+### Panel
+
+The panel appears for lists and playlists **whose items are known**. It can be closed and reopened with a toggle button, resized (drag the left edge, arrow keys, double-click to reset), and items are keyboard-selectable (`Enter` / `Space`). Every region has its own panel.
+
+**When it is drawn.** A list or playlist without items yet (a YouTube playlist before the Data API answered, or without any API key and without `data-videos`) shows no panel rather than an empty one. It appears by itself, with reason `meta`, as soon as the items are known. A single video never has a panel.
+
+**Turning it off.** Some pages only want the player, or build their own list next to it. The panel can be disabled for every region, or for one container:
+
+```js
+new LinkPlayer({panel: false});            // no panel anywhere
+```
+```html
+<!-- data-panel on the container wins over the option -->
+<div id="main" data-panel="false"></div>   <!-- no panel in this region -->
+<div id="side" data-panel></div>           <!-- panel, even with panel: false -->
+```
+
+`data-panel` follows the usual boolean rule (`""` and `"true"` → on; `"false"`, `"0"`, `"no"` → off). Read it with `region.panelEnabled`. Unlike the fullscreen mode and the controls, it is read at **every navigation**: changing the attribute applies at the next navigation (or `scan()`), and a panel already drawn is removed together with its toggle button. The playlist itself is unaffected: `selectItem()`, `nextItem()`, `previousItem()`, the events and the hooks work the same without a panel, and `region.infos` and `info.videos` still hold the items.
+
+`panel: false` removes the panel entirely. To keep it but start it closed, use `panelOptions.open: false` instead.
 
 ### Panel options
 
@@ -785,7 +806,7 @@ new LinkPlayer({
 
 | Option | Meaning |
 |---|---|
-| `open` | Panel open at start (default `true`) |
+| `open` | Panel open at start (default `true`). The toggle button stays; to remove the panel altogether use `panel: false` |
 | `header` | Show the header (default `true`) |
 | `togglePosition` | `"top-right"` (default), `"bottom-left"` or a style object |
 | `seasons` | `true` (default): group items by `Season N` / `S02E05` read from titles; `false`: no grouping; array (`[10, 12]`): explicit number of items per season |
@@ -877,9 +898,10 @@ tests/                     Vitest (jsdom)
 - **OK.ru controls cannot be hidden**, only made unreachable: the iframe ignores the mouse, the keyboard still reaches it, and what the embed draws by itself stays visible (see [Controls](#controls)).
 - **`controls: false` removes the embed's fullscreen button** (it is part of the control bar). Use `fullscreen: "host"` to keep one.
 - **Format cannot be detected** from `youtu.be/ID` links or from embed URLs: declare it with `data-format` / `format`.
-- **Fullscreen mode and controls are fixed per view.** `data-fullscreen` and `data-controls` are read when a view is created; changing them later applies to the next view. Switching an adopted iframe to `host` / `off`, or turning its controls off, reloads it once. An adopted iframe that already carries `fs=0` or `controls=0` keeps them if the region later allows fullscreen or controls again.
+- **Fullscreen mode and controls are fixed per view.** `data-fullscreen` and `data-controls` are read when a view is created; changing them later applies to the next view. Switching an adopted iframe to `host` / `off`, or turning its controls off, reloads it once. An adopted iframe that already carries `fs=0` or `controls=0` keeps them if the region later allows fullscreen or controls again. (`data-panel` is different: it is read at every navigation.)
 - **`host` fullscreen is not available everywhere.** Browsers that refuse element fullscreen (iPhone Safari, pages that forbid it) get the CSS fallback: the container fills the viewport, but the browser's own chrome is not hidden.
 - **No `buffering` state.** Views report `playing`, `paused` and `ended`, so a play / pause button shows the last known state while a video loads.
+- **No panel while a list has no items.** A YouTube playlist (`list=`) has no ids to show: without the Data API (`youtubeApiKey`) and without `data-videos` / `videos`, its panel never appears. Give the items yourself (each with a `videoId`) or set an API key.
 - **YouTube list indexes can drift.** The YouTube player owns its internal list: a deleted or private video is skipped, and a list started at an index above 0 is re-based on it. The player's indexes can then differ from the panel's. Check that every id of a list is playable.
 - **YouTube playlists (`list=`) ignore `index`**: `&index=` in the URL and `data-index` apply to video lists only. Use `region.navigate(key, {index})` from code.
 - **A per-item `start` is not applied on YouTube lists and playlists** (they are loaded with `startSeconds: 0`). It works on a single video and on OK.ru lists.

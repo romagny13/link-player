@@ -30,7 +30,6 @@ function videoIdOf(src) {
  *  - mute() / unmute() and the start time of an item wait for the first play / pause event.
  * After the end of a video the player is considered "not started" again (play() replays it from the start).
  *
- * Not supported by the TikTok player: volume level (setVolume does nothing), start time in the url.
  */
 export class TikTokView extends MediaView {
     kind = "tiktok";
@@ -196,7 +195,7 @@ export class TikTokView extends MediaView {
             this.#attach(this.#createIframe(src), true);
         }
         // A new src is a new player: what it must start with is asked again, once it has started.
-        if (this.#muteOnLoad) this.#whenStarted("mute");
+        if (this.#muteOnLoad || this.#userMuted) this.#whenStarted("mute");
         const from = start ?? item.info?.startSeconds;
         if (from > 0) this.#whenStarted("seekTo", from);
         if (this.#items.length > 1) this.emit({type: "itemChange", index});

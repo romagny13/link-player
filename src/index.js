@@ -19,7 +19,6 @@ export {FullscreenBehavior} from "./behaviors/FullscreenBehavior.js";
 export {TikTokEmbedSrcBuilder} from './providers/tiktok/TikTokEmbedSrcBuilder.js';
 export {TikTokBridgeEvent, TikTokIframeBridge} from './providers/tiktok/TikTokIframeBridge.js';
 export {TikTokInfoParser} from './providers/tiktok/TikTokInfoParser.js';
-export {TikTokMetaResolver} from './providers/tiktok/TikTokMetaResolver.js';
 export {TikTokProvider} from './providers/tiktok/TikTokProvider.js';
 export {TikTokView} from './providers/tiktok/TikTokView.js';
 
@@ -46,6 +45,7 @@ export {MuteBehavior} from "./behaviors/MuteBehavior.js";
 export {PanelBehavior} from "./behaviors/PanelBehavior.js";
 export {PersistenceBehavior} from "./behaviors/PersistenceBehavior.js";
 export {LoopBehavior} from "./behaviors/LoopBehavior.js";
+export {ItemLoopBehavior} from "./behaviors/ItemLoopBehavior.js";
 export {PlayButtonBehavior} from "./behaviors/PlayButtonBehavior.js";
 
 // ── Metadata ──

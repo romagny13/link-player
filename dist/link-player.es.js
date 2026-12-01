@@ -618,6 +618,7 @@ var Region = class {
 	#fullscreen;
 	#controls;
 	#related;
+	#panel;
 	#clock = NO_CLOCK;
 	/**
 	* @param {object} options
@@ -625,8 +626,9 @@ var Region = class {
 	* @param {ViewFactory} options.views       Info -> view.
 	* @param {"toggle"|"skip"|"playPause"} [options.currentBehavior] What activate() does on the info already shown.
 	* @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
+	* @param {boolean} panel show or hide the panel.
 	*/
-	constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, related = true }) {
+	constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, related = true, panel = true }) {
 		if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause") throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
 		if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop") throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
 		this.#name = name;
@@ -637,6 +639,7 @@ var Region = class {
 		this.#fullscreen = toFullscreenMode(fullscreen, "native");
 		this.#controls = controls !== false;
 		this.#related = related !== false;
+		this.#panel = panel !== false;
 	}
 	get name() {
 		return this.#name;
@@ -695,6 +698,11 @@ var Region = class {
 	get relatedEnabled() {
 		const v = this.#element?.dataset?.related;
 		return v === void 0 || v === "" ? this.#related : toBoolean(v);
+	}
+	/** The data-panel of the region element wins over the option. */
+	get panelEnabled() {
+		const v = this.#element?.dataset?.panel;
+		return v === void 0 ? this.#panel : toBoolean(v);
 	}
 	get time() {
 		return this.#clock.time;
@@ -1379,12 +1387,9 @@ var MetaService = class {
 	#resolvers;
 	#scope;
 	#resolved = /* @__PURE__ */ new WeakSet();
-	constructor({ youtube = null, tiktok = null, scope = "playlists" }) {
-		if (scope !== "playlists" && scope !== "all") throw new TypeError();
-		this.#resolvers = {
-			youtube,
-			tiktok
-		};
+	constructor({ youtube = null, scope = "playlists" }) {
+		if (scope !== "playlists" && scope !== "all") throw new TypeError(`Invalid scope '${scope}' : expected "playlists" or "all".`);
+		this.#resolvers = { youtube };
 		this.#scope = scope;
 	}
 	/** First time for an info only (unless `force`). @returns {Promise<boolean>} true when the info changed. */
@@ -1557,7 +1562,7 @@ var PanelBehavior = class {
 		this.#drawn = null;
 	}
 	#sync({ region, info, index, view, reason }) {
-		if (!view?.root || !info.isPlaylist) return this.#clear();
+		if (region.panelEnabled === false || !view?.root || !info.isPlaylist || !info.videos?.length) return this.#clear();
 		const root = view.root;
 		if (this.#drawn?.info === info && this.#drawn.root === root) {
 			if (reason !== "meta") return this.#panel.setCurrent(index);
@@ -1654,7 +1659,8 @@ var ActiveLinkBehavior = class {
 var NOT_SAVED = /* @__PURE__ */ new Set([
 	"meta",
 	"immediate",
-	"detach"
+	"detach",
+	"adopt"
 ]);
 /** ROLE: remember where each region was (info key + item) and restore it. */
 var PersistenceBehavior = class {
@@ -4008,7 +4014,7 @@ var YouTubeDataApi = class {
 // src/providers/youtube/YouTubeMetaResolver.js
 var DAY = 864e5;
 /** The fields of an item the API can give (the same names as the VideoInfo getters). */
-var FIELDS$1 = [
+var FIELDS = [
 	"title",
 	"description",
 	"channel",
@@ -4016,10 +4022,10 @@ var FIELDS$1 = [
 	"thumbnail",
 	"duration"
 ];
-var fieldsOf$1 = (source = {}) => Object.fromEntries(FIELDS$1.map((f) => [f, source[f]]));
+var fieldsOf = (source = {}) => Object.fromEntries(FIELDS.map((f) => [f, source[f]]));
 var fillMeta = (metaBase, metaFetched = {}) => {
 	const result = { ...metaBase };
-	for (const f of FIELDS$1) if (!isEmpty(metaFetched[f])) result[f] = metaFetched[f];
+	for (const f of FIELDS) if (!isEmpty(metaFetched[f])) result[f] = metaFetched[f];
 	return result;
 };
 /** "PL123#3": the id given to a playlist item whose id is unknown (see applyItems). */
@@ -4074,7 +4080,7 @@ var YouTubeMetaResolver = class {
 		return info.isPlaylist ? this.#resolveList(info, force) : this.#resolveVideo(info, force);
 	}
 	async #resolveVideo(info, force) {
-		const declared = fieldsOf$1(info);
+		const declared = fieldsOf(info);
 		if (!force && this.#isComplete(declared)) return null;
 		if (!this.#api?.available) return null;
 		let meta;
@@ -4092,7 +4098,7 @@ var YouTubeMetaResolver = class {
 	async #resolveList(info, force) {
 		const declared = info.videos.map((v) => ({
 			id: v.videoId,
-			meta: fieldsOf$1(v)
+			meta: fieldsOf(v)
 		}));
 		if (!force && declared.length > 0 && declared.every((d) => this.#isComplete(d.meta))) return null;
 		let fetched = [];
@@ -4160,99 +4166,6 @@ var YouTubeMetaResolver = class {
 				title: filled.title || this.#fallbackTitle(index)
 			};
 		});
-	}
-};
-// src/providers/tiktok/TikTokMetaResolver.js
-var HOUR = 36e5;
-var FIELDS = [
-	"title",
-	"description",
-	"channel",
-	"channelUrl",
-	"thumbnail",
-	"duration"
-];
-var fieldsOf = (source = {}) => Object.fromEntries(FIELDS.map((f) => [f, source[f]]));
-/** Thin client of the public oEmbed endpoint (no key needed): https://www.tiktok.com/oembed?url=... */
-var TikTokOEmbed = class {
-	#fetch;
-	#timeoutMs;
-	/** @param {{ fetch?: typeof fetch, timeoutMs?: number }} [options] `fetch` can be a proxy when CORS blocks the browser. */
-	constructor({ fetch = globalThis.fetch?.bind(globalThis), timeoutMs = 3e3 } = {}) {
-		this.#fetch = fetch;
-		this.#timeoutMs = timeoutMs;
-	}
-	/** @param {string} url canonical video url (https://www.tiktok.com/@user/video/ID) */
-	async get(url) {
-		const res = await this.#fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(this.#timeoutMs) });
-		if (!res.ok) throw new Error(`TikTok oEmbed ${res.status}`);
-		const data = await res.json();
-		return {
-			title: data.title ?? "",
-			description: "",
-			channel: data.author_name ?? "",
-			channelUrl: data.author_url ?? "",
-			thumbnail: data.thumbnail_url ?? ""
-		};
-	}
-};
-/** The canonical url oEmbed needs (it requires the @user part): only known when the link declared it. */
-function canonicalUrl(info) {
-	try {
-		const u = new URL(info.source?.url);
-		return /^\/@[^/]+\/video\/\d+/.test(u.pathname) ? `https://www.tiktok.com${u.pathname.replace(/\/+$/, "")}` : null;
-	} catch {
-		return null;
-	}
-}
-/**
-* Completes the metadata of a single TikTok video (title = caption, channel = author, thumbnail).
-* Same contract as YouTubeMetaResolver: `resolve(info, { force })` -> items | null. It never rejects and
-* never overwrites what is declared (applyDefinition only fills empty fields).
-*
-* Lists are not looked up (their items have no known canonical url).
-* oEmbed thumbnail urls are signed and expire: the cache is short (6 h by default).
-*/
-var TikTokMetaResolver = class {
-	#oembed;
-	#cache;
-	#ttlMs;
-	#required;
-	/**
-	* @param {object} [options]
-	* @param {TikTokOEmbed} [options.oembed]
-	* @param {{ get(key): any, set(key, value, ttlMs): void }|null} [options.cache]
-	* @param {number} [options.ttlMs]
-	* @param {string[]} [options.required] Fields that must not stay empty (the oEmbed call is skipped when all are filled).
-	*/
-	constructor({ oembed = new TikTokOEmbed(), cache = null, ttlMs = 6 * HOUR, required = ["title", "thumbnail"] } = {}) {
-		this.#oembed = oembed;
-		this.#cache = cache;
-		this.#ttlMs = ttlMs;
-		this.#required = required;
-	}
-	async resolve(info, { force = false } = {}) {
-		if (info.provider !== "tiktok" || info.isPlaylist) return null;
-		const declared = fieldsOf(info);
-		if (!force && this.#required.every((field) => !isEmpty(declared[field]))) return null;
-		const url = canonicalUrl(info);
-		if (!url) return null;
-		const key = `oembed:v1:${info.videoId}`;
-		let meta = this.#cache?.get(key);
-		if (!meta) {
-			try {
-				meta = await this.#oembed.get(url);
-			} catch (error) {
-				console.warn("[TikTokMetaResolver] oEmbed failed:", error.message);
-				return null;
-			}
-			this.#cache?.set(key, meta, this.#ttlMs);
-		}
-		return [{
-			id: info.videoId,
-			...declared,
-			...Object.fromEntries(FIELDS.filter((f) => !isEmpty(meta[f]) && isEmpty(declared[f])).map((f) => [f, meta[f]]))
-		}];
 	}
 };
 // src/ui/panel/groupBySeason.js
@@ -5307,7 +5220,6 @@ var EMBED_PATH = /^\/(?:player\/v1|embed\/v2|embed)\/(\d+)\/?$/;
 * @param {object} [options] Booleans, each one maps to a player parameter (see FLAGS):
 *   controls, progressBar, playButton, volumeControl, fullscreenButton, timestamp, musicInfo,
 *   description, rel, nativeContextMenu, closedCaption. Left undefined: the player's own default.
-*   `rel` is false by default (no related videos at the end).
 *   What a region asks (fullscreen: false, controls: false) always wins over these options.
 */
 var TikTokEmbedSrcBuilder = class TikTokEmbedSrcBuilder {
@@ -5590,13 +5502,28 @@ var TikTokIframeBridge = class {
 // src/providers/tiktok/TikTokView.js
 var CONTROLS_STYLE_ID = "lp-tiktok-controls-style";
 var CONTROLS_CSS = `iframe[data-lp-controls="off"]{pointer-events:none}`;
+/** After the start, the player may still announce a muted state for this long: that is the autoplay fallback. */
+var UNMUTE_WINDOW_MS = 3e3;
+/** The video id of a player url (.../player/v1/ID), or null. */
+function videoIdOf(src) {
+	try {
+		return /\/(\d{10,25})\/?$/.exec(new URL(src).pathname)?.[1] ?? null;
+	} catch {
+		return null;
+	}
+}
 /**
 * A TikTok iframe + its bridge. The player has no "load" command: loading = changing the src.
 * A list of videos is emulated here (like OkruView): the view walks through the ids and goes to the
 * next one on `ended`. A single video is a list of one.
 *
-* Not supported by the TikTok player: volume level (setVolume does nothing), start time in the url
-* (a `start` is applied with a seekTo once the player is ready).
+* STARTED. Until the user (or an autoplay) has started the video, the player only shows its poster and does
+* not take commands into account. So, while it has not started:
+*  - play()        reloads the item with autoplay (a click of the user on our button counts as the gesture);
+*  - seekTo(...)   reloads at that time with autoplay (or waits for the start when `play` is false);
+*  - mute() / unmute() and the start time of an item wait for the first play / pause event.
+* After the end of a video the player is considered "not started" again (play() replays it from the start).
+*
 */
 var TikTokView = class extends MediaView {
 	kind = "tiktok";
@@ -5612,6 +5539,16 @@ var TikTokView = class extends MediaView {
 	#controls;
 	#related;
 	#muteOnLoad = false;
+	#started = false;
+	/** Commands that need a started player: [name, args][] */
+	#deferred = [];
+	/**
+	* An autoplay without a gesture inside the iframe may start muted (browser policy). Right after the start,
+	* if nobody asked for silence, the view tries ONCE to unmute.
+	*/
+	#watchAutoMute = false;
+	#unmuteDeadline = 0;
+	#userMuted = false;
 	/**
 	* @param {TikTokEmbedSrcBuilder} options.builder
 	* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
@@ -5625,13 +5562,18 @@ var TikTokView = class extends MediaView {
 		this.#controls = controls;
 		this.#related = related;
 		if (iframe) {
-			!fullscreen && restrictIframeFullscreen(iframe);
-			const { src } = builder.prepareAdopted(iframe.src, {
+			const restricted = !fullscreen && restrictIframeFullscreen(iframe);
+			const { src, changed } = builder.prepareAdopted(iframe.src, {
 				fullscreen,
 				controls,
 				related
 			});
-			iframe.src = src;
+			if (changed || restricted) iframe.src = src;
+			const id = videoIdOf(src);
+			if (id) this.#items = [{
+				id,
+				info: null
+			}];
 			this.#attach(iframe, false);
 		}
 	}
@@ -5650,8 +5592,10 @@ var TikTokView = class extends MediaView {
 		this.#show(index, autoplay);
 	}
 	play() {
+		if (!this.#started && this.#items.length) return this.#show(this.#index, true);
 		this.#bridge?.command("play");
 	}
+	/** Always sent: while an autoplay is still loading, it is kept until the player is ready and then pauses it. */
 	pause() {
 		this.#bridge?.command("pause");
 	}
@@ -5669,17 +5613,28 @@ var TikTokView = class extends MediaView {
 		this.#show(index, autoplay);
 	}
 	seekTo(seconds, { play = true } = {}) {
-		this.#bridge?.command("seekTo", seconds);
-		if (play) this.#bridge?.command("play");
+		if (this.#started || !this.#items.length) {
+			this.#bridge?.command("seekTo", seconds);
+			if (play) this.#bridge?.command("play");
+			return;
+		}
+		if (play) return this.#show(this.#index, true, { start: seconds });
+		this.#whenStarted("seekTo", seconds);
 	}
 	mute() {
-		this.#bridge?.command("mute");
+		this.#userMuted = true;
+		this.#watchAutoMute = false;
+		this.#whenStarted("mute");
 	}
 	unmute() {
-		this.#bridge?.command("unMute");
+		this.#userMuted = false;
+		this.#whenStarted("unMute");
 	}
-	/** The TikTok player has no volume command. */
-	setVolume(volume) {}
+	setVolume(volume) {
+		const v = Math.round(Math.min(1, Math.max(0, volume)) * 100);
+		this.#whenStarted("setVolume", v);
+	}
+	/** Raw command (escape hatch): sent as it is, kept by the bridge until the player talks. */
 	command(name, args = null) {
 		if (!this.#bridge) return false;
 		this.#bridge.command(name, args ?? void 0);
@@ -5690,12 +5645,19 @@ var TikTokView = class extends MediaView {
 		this.#bridge?.disconnect();
 		this.#bridge = null;
 		this.#items = [];
+		this.#deferred.length = 0;
+		this.#started = false;
 		super.dispose();
 	}
-	#show(index, autoplay) {
+	/** @param {{start?: number}} [options] start: seconds (default: the start of the item, if it has one) */
+	#show(index, autoplay, { start } = {}) {
 		const item = this.#items[index];
 		if (!item) return;
 		this.#index = index;
+		this.#started = false;
+		this.#deferred.length = 0;
+		this.#watchAutoMute = autoplay && !this.#muteOnLoad && !this.#userMuted;
+		this.#unmuteDeadline = 0;
 		const src = this.#builder.build({
 			videoId: item.id,
 			autoplay,
@@ -5710,13 +5672,30 @@ var TikTokView = class extends MediaView {
 			if (!this.#createIframe) throw new Error("TikTokView: createIframe is required when no iframe is adopted");
 			this.#attach(this.#createIframe(src), true);
 		}
-		if (this.#muteOnLoad) this.#bridge.command("mute");
-		const start = item.info?.startSeconds;
-		if (start > 0) this.#bridge.command("seekTo", start);
+		if (this.#muteOnLoad || this.#userMuted) this.#whenStarted("mute");
+		const from = start ?? item.info?.startSeconds;
+		if (from > 0) this.#whenStarted("seekTo", from);
 		if (this.#items.length > 1) this.emit({
 			type: "itemChange",
 			index
 		});
+	}
+	#whenStarted(name, args) {
+		if (this.#started) this.#bridge?.command(name, args);
+		else this.#deferred.push([name, args]);
+	}
+	/** The player says "muted" although nobody asked: one attempt to unmute (the browser may refuse). */
+	#retryUnmute(e) {
+		if (e.muted !== true || !this.#watchAutoMute || this.#userMuted) return;
+		if (this.#unmuteDeadline && Date.now() > this.#unmuteDeadline) return;
+		this.#watchAutoMute = false;
+		this.#bridge?.command("unMute");
+	}
+	#markStarted() {
+		if (this.#started) return;
+		this.#started = true;
+		if (this.#watchAutoMute) this.#unmuteDeadline = Date.now() + UNMUTE_WINDOW_MS;
+		this.#deferred.splice(0).forEach(([name, args]) => this.#bridge?.command(name, args));
 	}
 	#attach(iframe, owned) {
 		if (!this.#controls) {
@@ -5738,17 +5717,23 @@ var TikTokView = class extends MediaView {
 	}
 	#onBridgeEvent(e) {
 		switch (e.type) {
-			case TikTokBridgeEvent.VideoPlay: return this.emit({
-				type: "state",
-				state: "playing",
-				index: this.#index
-			});
-			case TikTokBridgeEvent.VideoPause: return this.emit({
-				type: "state",
-				state: "paused",
-				index: this.#index
-			});
+			case TikTokBridgeEvent.VideoPlay:
+				this.#markStarted();
+				return this.emit({
+					type: "state",
+					state: "playing",
+					index: this.#index
+				});
+			case TikTokBridgeEvent.VideoPause:
+				this.#markStarted();
+				return this.emit({
+					type: "state",
+					state: "paused",
+					index: this.#index
+				});
 			case TikTokBridgeEvent.VideoEnded:
+				this.#started = false;
+				this.#deferred.length = 0;
 				this.emit({
 					type: "state",
 					state: "ended",
@@ -5756,8 +5741,14 @@ var TikTokView = class extends MediaView {
 				});
 				if (this.#index + 1 < this.#items.length) this.next();
 				return;
-			case TikTokBridgeEvent.VolumeChange:
-			case TikTokBridgeEvent.MuteChange: return this.emit({
+			case TikTokBridgeEvent.MuteChange:
+				this.emit({
+					type: "sound",
+					muted: e.muted,
+					volume: e.volume
+				});
+				return this.#retryUnmute(e);
+			case TikTokBridgeEvent.VolumeChange: return this.emit({
 				type: "sound",
 				muted: e.muted,
 				volume: e.volume
@@ -5854,7 +5845,7 @@ var LinkPlayer = class {
 	#events = new Emitter();
 	#initialized = /* @__PURE__ */ new WeakSet();
 	#detachers = /* @__PURE__ */ new Set();
-	constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, related = true, scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, tiktokEmbedOptions = {}, tiktokMeta = false, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
+	constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, related = true, panel = true, scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, tiktokEmbedOptions = {}, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
 		this.#root = resolveScope(scope);
 		this.#isGlobal = this.#root === null;
 		this.#id = this.#isGlobal ? "lp-global" : `lp-${scopeLabel(scope, this.#root)}`;
@@ -5886,14 +5877,15 @@ var LinkPlayer = class {
 				cache: this.#store,
 				fallbackTitle,
 				required: youtubeMetaRequired
-			}),
-			tiktok: tiktokMeta === true ? new TikTokMetaResolver({ cache: this.#store }) : tiktokMeta || null
+			})
 		});
 		this.#regionOptions = {
 			currentBehavior,
 			boundaryBehavior,
 			fullscreen: toFullscreenMode(fullscreen, "native"),
-			controls
+			controls,
+			related,
+			panel
 		};
 		this.#panelOptions = {
 			panelOptions,
@@ -6066,7 +6058,7 @@ function tooltipData(info) {
 }
 // src/behaviors/LoopBehavior.js
 /** Two restarts closer than this are treated as a broken video that "ends" at once: stop looping it. */
-var MIN_RESTART_GAP_MS = 1e3;
+var MIN_RESTART_GAP_MS$1 = 1e3;
 /**
 * ROLE: replay when the video ends, and let the page switch it on and off.
 *
@@ -6133,10 +6125,83 @@ var LoopBehavior = class {
 		const region = this.#region;
 		if (!this.#enabled || !region?.current) return;
 		if (region.canGoNextItem) return;
-		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS) return;
+		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS$1) return;
 		this.#lastRestart = Date.now();
 		if (region.current.isPlaylist) region.selectItem(0, { autoplay: true });
 		else region.seekTo(0, { play: true });
+	}
+};
+// src/behaviors/ItemLoopBehavior.js
+/** Two restarts closer than this are treated as a broken video that "ends" at once: stop looping it. */
+var MIN_RESTART_GAP_MS = 1e3;
+/**
+* ROLE: replay the CURRENT ITEM of a list / playlist when it ends (LoopBehavior replays the whole list).
+* On a single video it just restarts it. Same API as LoopBehavior: enabled, set, enable, disable, toggle, on("change").
+*
+*   const itemLoop = new ItemLoopBehavior();
+*   region.use(itemLoop);
+*   button.onclick = () => itemLoop.toggle();
+*
+* Why the index is remembered while playing: a YouTube playlist moves to the next item right after "ended",
+* so at that moment the region may already point to the next one.
+*/
+var ItemLoopBehavior = class {
+	#region = null;
+	#enabled;
+	#events = new Emitter();
+	#offs = [];
+	#playing = 0;
+	#lastRestart = 0;
+	constructor({ enabled = false } = {}) {
+		this.#enabled = Boolean(enabled);
+	}
+	get enabled() {
+		return this.#enabled;
+	}
+	set(enabled) {
+		const next = Boolean(enabled);
+		if (next !== this.#enabled) {
+			this.#enabled = next;
+			this.#events.emit("change", { enabled: next });
+		}
+		return this.#enabled;
+	}
+	enable() {
+		return this.set(true);
+	}
+	disable() {
+		return this.set(false);
+	}
+	toggle() {
+		return this.set(!this.#enabled);
+	}
+	on(type, handler) {
+		return this.#events.on(type, handler);
+	}
+	attach(region) {
+		this.#region = region;
+		this.#playing = region.currentIndex;
+		this.#offs.push(region.on("state", ({ state }) => {
+			if (state === "playing") this.#playing = region.currentIndex;
+			else if (state === "ended") this.#onEnded();
+		}), region.on("change", ({ reason, index }) => {
+			if (reason === "item" && region.playerState === "playing") this.#playing = index;
+		}));
+	}
+	dispose() {
+		this.#offs.forEach((off) => off());
+		this.#offs.length = 0;
+		this.#events.clear();
+		this.#region = null;
+	}
+	#onEnded() {
+		const region = this.#region;
+		if (!this.#enabled || !region?.current) return;
+		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS) return;
+		this.#lastRestart = Date.now();
+		if (!region.current.isPlaylist) return void region.seekTo(0, { play: true });
+		if (region.view?.kind === "youtube") region.command("playVideoAt", [this.#playing]);
+		else region.selectItem(this.#playing, { autoplay: true });
 	}
 };
 // src/behaviors/PlayButtonBehavior.js
@@ -6206,6 +6271,6 @@ var PlayButtonBehavior = class {
 		}
 	}
 };
-export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruBridgeEvent, OkruIframeBridge, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlayButtonBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, TikTokBridgeEvent, TikTokEmbedSrcBuilder, TikTokIframeBridge, TikTokInfoParser, TikTokMetaResolver, TikTokProvider, TikTokView, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeBridgeEvent, YouTubeDataApi, YouTubeIframeBridge, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
+export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemLoopBehavior, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruBridgeEvent, OkruIframeBridge, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlayButtonBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, TikTokBridgeEvent, TikTokEmbedSrcBuilder, TikTokIframeBridge, TikTokInfoParser, TikTokProvider, TikTokView, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeBridgeEvent, YouTubeDataApi, YouTubeIframeBridge, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
 
 //# sourceMappingURL=link-player.es.js.map

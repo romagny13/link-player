@@ -1,4 +1,4 @@
-const NOT_SAVED = new Set(["meta", "immediate", "detach"]);
+const NOT_SAVED = new Set(["meta", "immediate", "detach", "adopt"]);
 
 /** ROLE: remember where each region was (info key + item) and restore it. */
 export class PersistenceBehavior {

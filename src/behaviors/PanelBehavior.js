@@ -35,7 +35,7 @@ export class PanelBehavior {
     }
 
     #sync({region, info, index, view, reason}) {
-        if (!view?.root || !info.isPlaylist) return this.#clear();
+        if (region.panelEnabled === false || !view?.root || !info.isPlaylist || !info.videos?.length) return this.#clear();
 
         const root = view.root;
         if (this.#drawn?.info === info && this.#drawn.root === root) {

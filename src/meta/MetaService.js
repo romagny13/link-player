@@ -9,9 +9,9 @@ export class MetaService {
     #scope;
     #resolved = new WeakSet();
 
-    constructor({ youtube = null, tiktok = null, scope = "playlists" }) {
-        if (scope !== "playlists" && scope !== "all") throw new TypeError(/* inchangé */);
-        this.#resolvers = { youtube, tiktok };
+    constructor({ youtube = null, scope = "playlists" }) {
+        if (scope !== "playlists" && scope !== "all") throw new TypeError(`Invalid scope '${scope}' : expected "playlists" or "all".`);
+        this.#resolvers = { youtube };
         this.#scope = scope;
     }
 

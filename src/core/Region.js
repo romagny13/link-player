@@ -57,6 +57,7 @@ export class Region {
     #fullscreen;
     #controls;
     #related;
+    #panel;
     #clock = NO_CLOCK;
 
     /**
@@ -65,6 +66,7 @@ export class Region {
      * @param {ViewFactory} options.views       Info -> view.
      * @param {"toggle"|"skip"|"playPause"} [options.currentBehavior] What activate() does on the info already shown.
      * @param {"stop"|"loop"} [options.boundaryBehavior] What nextInfo() / previousInfo() do at the ends (loop needs 2 infos).
+     * @param {boolean} panel show or hide the panel.
      */
     constructor({
                     name,
@@ -74,7 +76,8 @@ export class Region {
                     boundaryBehavior = "stop",
                     fullscreen = "native",
                     controls = true,
-                    related = true
+                    related = true,
+                    panel = true
                 }) {
         if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause")
             throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
@@ -88,6 +91,7 @@ export class Region {
         this.#fullscreen = toFullscreenMode(fullscreen, "native");
         this.#controls = controls !== false;
         this.#related = related !== false;
+        this.#panel = panel !== false;
     }
 
     // ───────── state ─────────
@@ -163,6 +167,12 @@ export class Region {
     get relatedEnabled() {
         const v = this.#element?.dataset?.related;
         return v === undefined || v === "" ? this.#related : toBoolean(v);
+    }
+
+    /** The data-panel of the region element wins over the option. */
+    get panelEnabled() {
+        const v = this.#element?.dataset?.panel;
+        return v === undefined ? this.#panel : toBoolean(v);
     }
 
     get time() {
