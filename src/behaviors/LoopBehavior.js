@@ -1,42 +1,40 @@
-import { Emitter } from "../utils/Emitter.js";
+import {Emitter} from "../utils/Emitter.js";
 
 /** Two restarts closer than this are treated as a broken video that "ends" at once: stop looping it. */
 const MIN_RESTART_GAP_MS = 1000;
-/** After a restart, how long the behavior keeps watching that the list does not move on by itself. */
-const GUARD_MS = 2500;
-/** How many times the video is asked again when the list moves on anyway. */
-const MAX_TRIES = 3;
-/** "Near the end" of a video, in seconds (used when the `ended` event is missed). */
-const NEAR_END_S = 1.5;
+/** An item change this close to the end of the video that was playing is a move by the list. */
+const END_NEAR_S = 2;
+/** After a restart, how long a move by the list is corrected, and how many times. */
+const WATCH_MS = 2500;
+const MAX_RETRIES = 3;
 
 /**
- * ROLE: replay the CURRENT VIDEO when it ends, even inside a list / playlist (ItemLoopBehavior loops the whole list).
- *  - a single video: back to 0:00 and play;
- *  - a video of a list / playlist: the same video starts again, the list does not move on.
+ * ROLE: replay the CURRENT VIDEO when it ends (ItemLoopBehavior loops the whole list), and let the page
+ * switch it on and off.
  *
  *   const loop = new LoopBehavior();
  *   region.use(loop);
- *   loop.toggle();                       // a button
- *   loop.on("change", ({enabled}) => …); // keep the button in sync
+ *   loop.toggle();
+ *   loop.on("change", ({enabled}) => …);
  *
- * Why it is not a single command: a YouTube playlist moves to the next item BY ITSELF right after "ended",
- * and our `playVideoAt` can arrive before that automatic move (which then wins). So after a restart the behavior
- * watches the video for GUARD_MS: if the list lands on another item, it asks for the looped one again.
- * If "ended" itself is missed, an item change right at the end of a video (time >= duration - NEAR_END_S) is
- * treated the same way.
+ * Why the index is remembered while playing: when "ended" arrives, a playlist may already point to the next
+ * item. And after the restart, the player may still move on by itself: for a short time, a move to another
+ * item is answered by asking for the looped video again.
  */
 export class LoopBehavior {
     #region = null;
     #enabled;
     #events = new Emitter();
     #offs = [];
-    #playing = 0;
     #lastRestart = 0;
-    #guard = null;
-    #nearEnd = false;
+    #playing = -1;
+    #time = null;
+    #duration = null;
+    /** {index, until, retries} while a restart is being watched. */
+    #watch = null;
 
     /** @param {{enabled?: boolean}} [options] enabled: looping is on from the start (default: off). */
-    constructor({ enabled = false } = {}) {
+    constructor({enabled = false} = {}) {
         this.#enabled = Boolean(enabled);
     }
 
@@ -49,8 +47,8 @@ export class LoopBehavior {
         const next = Boolean(enabled);
         if (next !== this.#enabled) {
             this.#enabled = next;
-            if (!next) this.#guard = null;
-            this.#events.emit("change", { enabled: next });
+            if (!next) this.#watch = null;
+            this.#events.emit("change", {enabled: next});
         }
         return this.#enabled;
     }
@@ -74,18 +72,14 @@ export class LoopBehavior {
 
     attach(region) {
         this.#region = region;
-        this.#playing = region.currentIndex;
+        this.#playing = region.currentIndex ?? -1;
         this.#offs.push(
-            region.on("state", ({ state }) => {
-                if (state === "ended") this.#onEnded();
-                else if (state === "playing" && !this.#active()) this.#playing = region.currentIndex;
+            region.on("state", ({state, index}) => this.#onState(state, index)),
+            region.on("time", ({time, duration}) => {
+                this.#time = time;
+                this.#duration = duration ?? this.#duration;
             }),
-            region.on("time", ({ time, duration }) => {
-                this.#nearEnd = duration > 0 && time >= duration - NEAR_END_S;
-            }),
-            region.on("change", ({ reason, index }) => {
-                if (reason === "item") this.#onItem(index);
-            })
+            region.on("change", ({reason, index}) => reason === "item" && this.#onItem(index))
         );
     }
 
@@ -93,55 +87,71 @@ export class LoopBehavior {
         this.#offs.forEach((off) => off());
         this.#offs.length = 0;
         this.#events.clear();
-        this.#guard = null;
+        this.#watch = null;
         this.#region = null;
     }
 
-    #active() {
-        if (this.#guard && Date.now() > this.#guard.until) this.#guard = null;
-        return this.#guard;
+    #onState(state, index) {
+        if (state === "playing") {
+            // while a restart is watched, the video that plays may be the wrong one: do not believe it
+            if (!this.#watching()) this.#playing = index ?? this.#region.currentIndex;
+        } else if (state === "ended") this.#onEnded();
+    }
+
+    #onItem(index) {
+        const region = this.#region;
+        const atEnd = this.#nearEnd();
+        this.#time = null;
+
+        if (this.#watching()) return this.#follow(index);
+        if (region.playerState !== "playing" || index === this.#playing) return;
+
+        // the list moved on right at the end of the video, and "ended" never came
+        if (this.#enabled && atEnd) return this.#onEnded();
+        this.#playing = index;
     }
 
     #onEnded() {
         const region = this.#region;
         if (!this.#enabled || !region?.current) return;
         if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS) return;
-        if (!region.current.isPlaylist) {
-            this.#lastRestart = Date.now();
-            return void region.seekTo(0, { play: true });
-        }
-        this.#arm(this.#playing);
-    }
-
-    #onItem(index) {
-        const region = this.#region;
-        const guard = this.#active();
-        if (this.#enabled && guard) {
-            // the list moved on after our restart: ask again for the looped video
-            if (index !== guard.index && guard.tries < MAX_TRIES) {
-                guard.tries++;
-                this.#play(guard.index);
-            }
-            return;
-        }
-        if (this.#enabled && this.#nearEnd && index !== this.#playing && region.current?.isPlaylist) {
-            // "ended" was not seen, but the list moved on right at the end of the video
-            this.#arm(this.#playing);
-            return;
-        }
-        if (region.playerState === "playing") this.#playing = index;
-    }
-
-    #arm(index) {
         this.#lastRestart = Date.now();
-        this.#nearEnd = false;
-        this.#guard = { index, until: Date.now() + GUARD_MS, tries: 0 };
-        this.#play(index);
+
+        if (!region.current.isPlaylist) return void region.seekTo(0, {play: true});
+
+        const index = this.#playing >= 0 ? this.#playing : region.currentIndex;
+        this.#watch = {index, until: Date.now() + WATCH_MS, retries: 0};
+        this.#replay(index);
     }
 
-    #play(index) {
+    /** The list went to another item after our restart: ask again, a few times. */
+    #follow(index) {
+        const watch = this.#watch;
+        if (index === watch.index) {
+            this.#watch = null;                        // the restart landed
+            return;
+        }
+        if (watch.retries >= MAX_RETRIES) return;
+        watch.retries++;
+        this.#replay(watch.index);
+    }
+
+    #replay(index) {
         const region = this.#region;
         if (region.view?.kind === "youtube") region.command("playVideoAt", [index]);
-        else region.selectItem(index, { autoplay: true });
+        else region.selectItem(index, {autoplay: true});
+    }
+
+    #watching() {
+        if (!this.#watch) return false;
+        if (Date.now() > this.#watch.until) {
+            this.#watch = null;
+            return false;
+        }
+        return true;
+    }
+
+    #nearEnd() {
+        return this.#duration > 0 && this.#time != null && this.#time >= this.#duration - END_NEAR_S;
     }
 }

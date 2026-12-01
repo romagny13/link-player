@@ -2702,6 +2702,12 @@ var YouTubeBridgeEvent = Object.freeze({
 	Error: "error",
 	Message: "message"
 });
+/**
+* A video of a playlist that ends does NOT make YouTube send the state 0 (ended): the player goes straight to the
+* next item (state -1 "unstarted", then 3, then 1). So "ended" is inferred: the item changes, or the state falls to
+* -1, while the video was playing within END_NEAR_S seconds of its end. (Time updates come about every second.)
+*/
+var END_NEAR_S = 2;
 var YouTubeIframeBridge = class {
 	#iframe;
 	#window;
@@ -2711,6 +2717,11 @@ var YouTubeIframeBridge = class {
 	#queue = [];
 	#lastIndex = null;
 	#known = {};
+	/** Clock of the video that is playing, as known BEFORE the delivery being handled. */
+	#lastTime = null;
+	#lastDuration = null;
+	/** An "ended" was already sent for the video that is playing / has just left: never twice. */
+	#endSent = false;
 	constructor(iframe, { window = globalThis } = {}) {
 		this.#iframe = iframe;
 		this.#window = window;
@@ -2750,6 +2761,9 @@ var YouTubeIframeBridge = class {
 	resetState() {
 		this.#known = {};
 		this.#lastIndex = null;
+		this.#lastTime = null;
+		this.#lastDuration = null;
+		this.#endSent = false;
 	}
 	/** Tells the player to start sending messages to this page. */
 	#handshake() {
@@ -2794,6 +2808,7 @@ var YouTubeIframeBridge = class {
 		this.#handshake();
 	};
 	#handleState(state) {
+		const previous = this.#known.state;
 		if (!this.#remember("state", state)) return;
 		this.#emit({
 			type: YouTubeBridgeEvent.StateChange,
@@ -2801,6 +2816,7 @@ var YouTubeIframeBridge = class {
 		});
 		switch (state) {
 			case 1:
+				this.#endSent = false;
 				this.#emit({ type: YouTubeBridgeEvent.VideoPlay });
 				break;
 			case 2:
@@ -2809,21 +2825,33 @@ var YouTubeIframeBridge = class {
 			case 3:
 				this.#emit({ type: YouTubeBridgeEvent.VideoBuffering });
 				break;
-			case 0: this.#emit({ type: YouTubeBridgeEvent.VideoEnded });
+			case 0:
+				this.#endSent = true;
+				this.#emit({ type: YouTubeBridgeEvent.VideoEnded });
+				break;
+			case -1: if (previous === 1) this.#emitEndedIfAtEnd();
 		}
 	}
 	#handleDelivery(info = {}) {
 		if (info.playerState != null) this.#handleState(info.playerState);
-		if (info.currentTime != null) this.#emit({
-			type: YouTubeBridgeEvent.TimeUpdate,
-			time: info.currentTime,
-			duration: info.duration
-		});
-		if (info.duration != null) this.#emit({
-			type: YouTubeBridgeEvent.DurationChange,
-			duration: info.duration
-		});
-		if (info.playlistIndex != null && info.playlistIndex !== this.#lastIndex) {
+		const indexChanged = info.playlistIndex != null && info.playlistIndex !== this.#lastIndex;
+		if (indexChanged && this.#lastIndex != null && this.#known.state === 1) this.#emitEndedIfAtEnd();
+		if (info.currentTime != null) {
+			this.#emit({
+				type: YouTubeBridgeEvent.TimeUpdate,
+				time: info.currentTime,
+				duration: info.duration
+			});
+			this.#lastTime = info.currentTime;
+		}
+		if (info.duration != null) {
+			this.#emit({
+				type: YouTubeBridgeEvent.DurationChange,
+				duration: info.duration
+			});
+			this.#lastDuration = info.duration;
+		}
+		if (indexChanged) {
 			this.#lastIndex = info.playlistIndex;
 			this.#emit({
 				type: YouTubeBridgeEvent.PlaylistIndexChange,
@@ -2839,6 +2867,14 @@ var YouTubeIframeBridge = class {
 		this.#handleSound(info);
 		this.#handleRate(info.playbackRate);
 		this.#handleQuality(info.playbackQuality);
+	}
+	/** Sends "ended" once, only when the video that was playing was within END_NEAR_S of its end. */
+	#emitEndedIfAtEnd() {
+		if (this.#endSent) return;
+		const duration = this.#lastDuration;
+		if (!(duration > 0) || this.#lastTime == null || this.#lastTime < duration - END_NEAR_S) return;
+		this.#endSent = true;
+		this.#emit({ type: YouTubeBridgeEvent.VideoEnded });
 	}
 	/** Volume and mute come together in a delivery; each one is notified on its own change. */
 	#handleSound({ volume, muted } = {}) {
@@ -6059,37 +6095,13 @@ function tooltipData(info) {
 // src/behaviors/LoopBehavior.js
 /** Two restarts closer than this are treated as a broken video that "ends" at once: stop looping it. */
 var MIN_RESTART_GAP_MS$1 = 1e3;
-/** After a restart, how long the behavior keeps watching that the list does not move on by itself. */
-var GUARD_MS = 2500;
-/** How many times the video is asked again when the list moves on anyway. */
-var MAX_TRIES = 3;
-/** "Near the end" of a video, in seconds (used when the `ended` event is missed). */
-var NEAR_END_S = 1.5;
-/**
-* ROLE: replay the CURRENT VIDEO when it ends, even inside a list / playlist (ItemLoopBehavior loops the whole list).
-*  - a single video: back to 0:00 and play;
-*  - a video of a list / playlist: the same video starts again, the list does not move on.
-*
-*   const loop = new LoopBehavior();
-*   region.use(loop);
-*   loop.toggle();                       // a button
-*   loop.on("change", ({enabled}) => …); // keep the button in sync
-*
-* Why it is not a single command: a YouTube playlist moves to the next item BY ITSELF right after "ended",
-* and our `playVideoAt` can arrive before that automatic move (which then wins). So after a restart the behavior
-* watches the video for GUARD_MS: if the list lands on another item, it asks for the looped one again.
-* If "ended" itself is missed, an item change right at the end of a video (time >= duration - NEAR_END_S) is
-* treated the same way.
-*/
 var LoopBehavior = class {
 	#region = null;
 	#enabled;
 	#events = new Emitter();
-	#offs = [];
-	#playing = 0;
+	#off = [];
 	#lastRestart = 0;
-	#guard = null;
-	#nearEnd = false;
+	#currentIndex = -1;
 	/** @param {{enabled?: boolean}} [options] enabled: looping is on from the start (default: off). */
 	constructor({ enabled = false } = {}) {
 		this.#enabled = Boolean(enabled);
@@ -6102,7 +6114,6 @@ var LoopBehavior = class {
 		const next = Boolean(enabled);
 		if (next !== this.#enabled) {
 			this.#enabled = next;
-			if (!next) this.#guard = null;
 			this.#events.emit("change", { enabled: next });
 		}
 		return this.#enabled;
@@ -6116,74 +6127,33 @@ var LoopBehavior = class {
 	toggle() {
 		return this.set(!this.#enabled);
 	}
-	/** `change` → `{enabled}`. @returns {() => void} unsubscribe */
+	/** change → {enabled}. @returns {() => void} unsubscribe */
 	on(type, handler) {
 		return this.#events.on(type, handler);
 	}
 	attach(region) {
 		this.#region = region;
-		this.#playing = region.currentIndex;
-		this.#offs.push(region.on("state", ({ state }) => {
+		const off = region.on("state", ({ state, index }) => {
+			console.log(state, index);
+			if (state === "playing") this.#currentIndex = index;
 			if (state === "ended") this.#onEnded();
-			else if (state === "playing" && !this.#active()) this.#playing = region.currentIndex;
-		}), region.on("time", ({ time, duration }) => {
-			this.#nearEnd = duration > 0 && time >= duration - NEAR_END_S;
-		}), region.on("change", ({ reason, index }) => {
-			if (reason === "item") this.#onItem(index);
-		}));
+		});
+		this.#off.push(off);
 	}
 	dispose() {
-		this.#offs.forEach((off) => off());
-		this.#offs.length = 0;
+		this.#off.forEach((off) => off());
+		this.#off.length = 0;
 		this.#events.clear();
-		this.#guard = null;
 		this.#region = null;
 	}
-	#active() {
-		if (this.#guard && Date.now() > this.#guard.until) this.#guard = null;
-		return this.#guard;
-	}
 	#onEnded() {
+		console.log("ended", this.#currentIndex);
 		const region = this.#region;
 		if (!this.#enabled || !region?.current) return;
 		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS$1) return;
-		if (!region.current.isPlaylist) {
-			this.#lastRestart = Date.now();
-			region.seekTo(0, { play: true });
-			return;
-		}
-		this.#arm(this.#playing);
-	}
-	#onItem(index) {
-		const region = this.#region;
-		const guard = this.#active();
-		if (this.#enabled && guard) {
-			if (index !== guard.index && guard.tries < MAX_TRIES) {
-				guard.tries++;
-				this.#play(guard.index);
-			}
-			return;
-		}
-		if (this.#enabled && this.#nearEnd && index !== this.#playing && region.current?.isPlaylist) {
-			this.#arm(this.#playing);
-			return;
-		}
-		if (region.playerState === "playing") this.#playing = index;
-	}
-	#arm(index) {
 		this.#lastRestart = Date.now();
-		this.#nearEnd = false;
-		this.#guard = {
-			index,
-			until: Date.now() + GUARD_MS,
-			tries: 0
-		};
-		this.#play(index);
-	}
-	#play(index) {
-		const region = this.#region;
-		if (region.view?.kind === "youtube") region.command("playVideoAt", [index]);
-		else region.selectItem(index, { autoplay: true });
+		if (region.current.isPlaylist) region.selectItem(this.#currentIndex, { autoplay: true });
+		else region.seekTo(0, { play: true });
 	}
 };
 // src/behaviors/ItemLoopBehavior.js

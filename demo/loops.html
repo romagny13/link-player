@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Loops example</title>
+    <style>
+        .loop-bar {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
+        .loop-btn {
+            padding: 8px 14px;
+            border: 1px solid #555;
+            border-radius: 999px;
+            background: #1b1b1b;
+            color: #eee;
+            font: 500 14px system-ui, sans-serif;
+            cursor: pointer;
+            transition: background .15s, border-color .15s;
+        }
+
+        .loop-btn:hover {
+            background: #2a2a2a;
+        }
+
+        .loop-btn[aria-pressed="true"] {
+            background: #3ea6ff;
+            border-color: #3ea6ff;
+            color: #000;
+        }
+    </style>
+
+</head>
+<body>
+
+<div id="mus" class="video-container" data-region="video">
+    <iframe width="560" height="315"
+            src="https://www.youtube.com/embed?playlist=MkIGD5daVO8,fCM0tso1YM4,G2MfY5XnySw,kCzaXlqQiYQ"
+            title="YouTube video player" frameborder="0"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowfullscreen></iframe>
+</div>
+
+<div class="loop-bar">
+    <button id="loop-playlist" class="loop-btn" aria-pressed="false">🔁 Loop playlist</button>
+    <button id="loop-item" class="loop-btn" aria-pressed="false">🔂 Loop video</button>
+</div>
+
+<script type="module">
+    import {ItemLoopBehavior, LinkPlayer, LoopBehavior} from "../src/index.js";
+
+    const playlistBtn = document.getElementById("loop-playlist");
+    const videoBtn = document.getElementById("loop-item");
+
+    const player = new LinkPlayer({
+        scope: "#mus",
+        panelOptions: {seasons: false}
+    });
+    const region = player.getRegion("video");
+
+    const videoLoop = new LoopBehavior({enabled: false}); // true = active dès le départ
+    const listLoop = new ItemLoopBehavior();
+
+    region
+        .use(videoLoop)
+        .use(listLoop);
+
+    playlistBtn.addEventListener('click', () => {
+        listLoop.toggle();
+        playlistBtn.setAttribute("aria-pressed", "true");
+        videoBtn.setAttribute("aria-pressed", "false");
+
+    });
+    videoBtn.addEventListener('click', () => {
+        videoLoop.toggle();
+        playlistBtn.setAttribute("aria-pressed", "false");
+        videoBtn.setAttribute("aria-pressed", "true");
+    });
+</script>
+</body>
+</html>
