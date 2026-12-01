@@ -4,24 +4,25 @@ import { Emitter } from "../utils/Emitter.js";
 const MIN_RESTART_GAP_MS = 1000;
 
 /**
- * ROLE: replay the CURRENT ITEM of a list / playlist when it ends (LoopBehavior replays the whole list).
- * On a single video it just restarts it. Same API as LoopBehavior: enabled, set, enable, disable, toggle, on("change").
+ * ROLE: replay the whole LIST / PLAYLIST (LoopBehavior loops the current video).
+ *  - a list / playlist: nothing while there is a next item (the player goes on by itself); when the LAST item
+ *    ends, the list starts again at its first item. (A list whose length is unknown never loops: the last item
+ *    cannot be told.)
+ *  - a single video: back to 0:00 and play.
  *
- *   const itemLoop = new ItemLoopBehavior();
- *   region.use(itemLoop);
- *   button.onclick = () => itemLoop.toggle();
- *
- * Why the index is remembered while playing: a YouTube playlist moves to the next item right after "ended",
- * so at that moment the region may already point to the next one.
+ *   const listLoop = new ItemLoopBehavior();
+ *   region.use(listLoop);
+ *   listLoop.toggle();
+ *   listLoop.on("change", ({enabled}) => …);
  */
 export class ItemLoopBehavior {
 	#region = null;
 	#enabled;
 	#events = new Emitter();
-	#offs = [];
-	#playing = 0;
+	#off = [];
 	#lastRestart = 0;
 
+	/** @param {{enabled?: boolean}} [options] enabled: looping is on from the start (default: off). */
 	constructor({ enabled = false } = {}) {
 		this.#enabled = Boolean(enabled);
 	}
@@ -30,6 +31,7 @@ export class ItemLoopBehavior {
 		return this.#enabled;
 	}
 
+	/** @returns {boolean} the new state. */
 	set(enabled) {
 		const next = Boolean(enabled);
 		if (next !== this.#enabled) {
@@ -51,27 +53,19 @@ export class ItemLoopBehavior {
 		return this.set(!this.#enabled);
 	}
 
+	/** `change` → `{enabled}`. @returns {() => void} unsubscribe */
 	on(type, handler) {
 		return this.#events.on(type, handler);
 	}
 
 	attach(region) {
 		this.#region = region;
-		this.#playing = region.currentIndex;
-		this.#offs.push(
-			region.on("state", ({ state }) => {
-				if (state === "playing") this.#playing = region.currentIndex;
-				else if (state === "ended") this.#onEnded();
-			}),
-			region.on("change", ({ reason, index }) => {
-				if (reason === "item" && region.playerState === "playing") this.#playing = index;
-			})
-		);
+		this.#off.push(region.on("state", ({ state }) => state === "ended" && this.#onEnded()));
 	}
 
 	dispose() {
-		this.#offs.forEach((off) => off());
-		this.#offs.length = 0;
+		this.#off.forEach((off) => off());
+		this.#off.length = 0;
 		this.#events.clear();
 		this.#region = null;
 	}
@@ -79,12 +73,11 @@ export class ItemLoopBehavior {
 	#onEnded() {
 		const region = this.#region;
 		if (!this.#enabled || !region?.current) return;
+		if (region.canGoNextItem) return; // middle of a list: let the player go on
 		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS) return;
 		this.#lastRestart = Date.now();
 
-		if (!region.current.isPlaylist) return void region.seekTo(0, { play: true });
-		// YouTube already left for the next item: a raw playVideoAt always lands on the right one.
-		if (region.view?.kind === "youtube") region.command("playVideoAt", [this.#playing]);
-		else region.selectItem(this.#playing, { autoplay: true });
+		if (region.current.isPlaylist) region.selectItem(0, { autoplay: true });
+		else region.seekTo(0, { play: true });
 	}
 }
