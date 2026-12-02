@@ -1,22 +1,10 @@
 import {VideoInfo} from "../models/VideoInfo.js";
 import {isEmpty, toAutoplayMode, toFormat} from "../utils/helpers.js";
+import {PlaylistInfo} from "../models/PlaylistInfo.js";
 
-/** A text: what is declared, else the fallback, else "". A text is never undefined. */
 const text = (declared, fallback) => (isEmpty(declared) ? fallback ?? "" : declared);
-
-/**
- * Anything that is not a text (a number, a flag, an object, a key): what is declared, else the fallback,
- * else left as it was. Never turned into "": the model gives its own default (key, extra...).
- */
 const fill = (declared, fallback) => (isEmpty(declared) && !isEmpty(fallback) ? fallback : declared);
 
-/**
- * Items -> videos of a list / playlist, IN PLACE (the info keeps its identity: regions and journal compare by reference).
- * Values already declared (data-*, data-videos, definitions) win; items only fill the gaps.
- * An item: { id?, title, description, channel, channelUrl, thumbnail, duration, startSeconds (seconds), showOnInit, key, extra, autoplay }.
- * @param {VideoListInfo|PlaylistInfo} info
- * @param {object[]} items
- */
 export function applyItems(info, items) {
     const current = info.videos;
     const videos = items
@@ -50,12 +38,6 @@ export function applyItems(info, items) {
     info.setVideos(videos);
 }
 
-/**
- * Applies what the code defines for an info (the link may then be only a navigation link).
- * Single video: {title, description, channel, channelUrl, thumbnail, duration}, only the empty fields are filled.
- * List / playlist: {videos: [item]} (see applyItems), positional for a list of videos (the ids are known).
- * @returns {boolean} true when something changed.
- */
 export function applyDefinition(info, definition) {
     if (!definition) return false;
     if (!info.isPlaylist) return info.fillMissing(definition);
@@ -65,7 +47,6 @@ export function applyDefinition(info, definition) {
     return true;
 }
 
-/** @param {object|((info) => object|null)|null} definitions Keyed by info.key ("youtube:ID", "youtube:list:a,b", "youtube:playlist:PL...", or your own key), or a function. */
 export function resolveDefinition(definitions, info) {
     if (typeof definitions === "function") return definitions(info) ?? null;
     return definitions?.[info.key] ?? null;

@@ -8,8 +8,8 @@ import {
     describe,
     SOURCE_KINDS,
     FORMATS,
-    toFormat, toBoolean, uniqueId,
-
+    toFormat,
+    uniqueId,
 } from "../../utils/helpers.js";
 import {VideoInfo} from "../../models/VideoInfo.js";
 import {VideoListInfo} from "../../models/VideoListInfo.js";
@@ -19,9 +19,6 @@ import {YouTubeThumbnailUrlBuilder} from "./YouTubeThumbnailUrlBuilder.js";
 export class YouTubeInfoParser extends InfoParser {
     #thumbnailUrlBuilder;
 
-    /**
-     * @param {{ thumbnailUrlBuilder?: YouTubeThumbnailUrlBuilder | null }} [options]
-     */
     constructor({thumbnailUrlBuilder = null} = {}) {
         super();
         this.#thumbnailUrlBuilder =
@@ -168,6 +165,7 @@ export class YouTubeInfoParser extends InfoParser {
             seg && seg !== "videoseries" && this.isValidVideoId(seg) ? seg : null;
 
         const playlistId = p.get("list") || null;
+
         const rawPlaylist = p.get("playlist"); // video list for embeds
         const videoIds = rawPlaylist
             ? rawPlaylist
@@ -175,7 +173,7 @@ export class YouTubeInfoParser extends InfoParser {
                 .map((id) => id.trim())
                 .filter((id) => this.isValidVideoId(id))
             : null;
-
+        
         const startSeconds = toInt(p.get("start"));
         const index = toInt(p.get("index"));
         const autoplay = toBool01(p.get("autoplay"));

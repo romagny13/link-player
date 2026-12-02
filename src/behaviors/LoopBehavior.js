@@ -135,11 +135,17 @@ export class LoopBehavior {
         this.#replay(index);
     }
 
-    /** Only a list whose length is known can tell that the item that ended is not the last one. */
+    /** Tells whether the item that ended is followed by another one in the list. */
     #hasNext(endedIndex) {
-        const total = this.#region.current.videoIds?.length ?? 0;
+        const total = this.#region.itemCount;
         const index = endedIndex ?? this.#region.currentIndex;
-        return total > 1 && index != null && index < total - 1;
+        if (index == null) return false;
+
+        // Real YouTube playlist: the count arrives asynchronously from the player.
+        // Unknown (0/null/undefined) is not "no next": do not restart at 0 on a guess.
+        if (!(total > 0)) return true;
+
+        return index < total - 1;
     }
 
     /** The list went to another item after our restart: ask again, a few times. */

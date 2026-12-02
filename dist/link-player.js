@@ -1333,21 +1333,85 @@
 			return changed;
 		}
 	};
+	// src/models/PlaylistInfo.js
+	var PlaylistInfo = class {
+		#key;
+		#provider;
+		#target;
+		#playlistId;
+		#videoId;
+		#showOnInit;
+		#autoplay;
+		#videos = [];
+		#extra;
+		#format;
+		#mute;
+		#source;
+		constructor({ provider, target, playlistId, videoId, showOnInit, autoplay, key, extra, format, mute, source }) {
+			ValueChecks.requireNotNullOrEmpty(provider, "provider");
+			ValueChecks.requireNotNullOrEmpty(target, "target");
+			ValueChecks.requireNotNullOrEmpty(playlistId, "playlistId");
+			this.#provider = provider;
+			this.#target = target;
+			this.#playlistId = playlistId;
+			this.#videoId = videoId;
+			this.#showOnInit = showOnInit;
+			this.#autoplay = autoplay;
+			this.#extra = extra;
+			this.#format = toFormat(format) ?? FORMATS.LANDSCAPE;
+			this.#mute = toBoolean(mute);
+			this.#source = source;
+			this.#key = key ?? `${this.#provider}:playlist:${this.#playlistId}`;
+		}
+		get key() {
+			return this.#key;
+		}
+		get isPlaylist() {
+			return true;
+		}
+		get provider() {
+			return this.#provider;
+		}
+		get target() {
+			return this.#target;
+		}
+		get playlistId() {
+			return this.#playlistId;
+		}
+		get videoId() {
+			return this.#videoId;
+		}
+		get videos() {
+			return Object.freeze([...this.#videos]);
+		}
+		get showOnInit() {
+			return this.#showOnInit;
+		}
+		get autoplay() {
+			return this.#autoplay;
+		}
+		get extra() {
+			return this.#extra;
+		}
+		get format() {
+			return this.#format;
+		}
+		get mute() {
+			return this.#mute;
+		}
+		get source() {
+			return this.#source;
+		}
+		addVideo(video) {
+			this.#videos.push(video);
+		}
+		setVideos(videos) {
+			this.#videos = [...videos];
+		}
+	};
 	// src/meta/metaMerge.js
-	/** A text: what is declared, else the fallback, else "". A text is never undefined. */
 	var text = (declared, fallback) => isEmpty(declared) ? fallback ?? "" : declared;
-	/**
-	* Anything that is not a text (a number, a flag, an object, a key): what is declared, else the fallback,
-	* else left as it was. Never turned into "": the model gives its own default (key, extra...).
-	*/
 	var fill = (declared, fallback) => isEmpty(declared) && !isEmpty(fallback) ? fallback : declared;
-	/**
-	* Items -> videos of a list / playlist, IN PLACE (the info keeps its identity: regions and journal compare by reference).
-	* Values already declared (data-*, data-videos, definitions) win; items only fill the gaps.
-	* An item: { id?, title, description, channel, channelUrl, thumbnail, duration, startSeconds (seconds), showOnInit, key, extra, autoplay }.
-	* @param {VideoListInfo|PlaylistInfo} info
-	* @param {object[]} items
-	*/
 	function applyItems(info, items) {
 		const current = info.videos;
 		const videos = items.map((item, i) => {
@@ -1378,12 +1442,6 @@
 		}).filter(Boolean);
 		info.setVideos(videos);
 	}
-	/**
-	* Applies what the code defines for an info (the link may then be only a navigation link).
-	* Single video: {title, description, channel, channelUrl, thumbnail, duration}, only the empty fields are filled.
-	* List / playlist: {videos: [item]} (see applyItems), positional for a list of videos (the ids are known).
-	* @returns {boolean} true when something changed.
-	*/
 	function applyDefinition(info, definition) {
 		if (!definition) return false;
 		if (!info.isPlaylist) return info.fillMissing(definition);
@@ -2142,82 +2200,6 @@
 			this.#videos = [...videos];
 		}
 	};
-	// src/models/PlaylistInfo.js
-	var PlaylistInfo = class {
-		#key;
-		#provider;
-		#target;
-		#playlistId;
-		#videoId;
-		#showOnInit;
-		#autoplay;
-		#videos = [];
-		#extra;
-		#format;
-		#mute;
-		#source;
-		constructor({ provider, target, playlistId, videoId, showOnInit, autoplay, key, extra, format, mute, source }) {
-			ValueChecks.requireNotNullOrEmpty(provider, "provider");
-			ValueChecks.requireNotNullOrEmpty(target, "target");
-			ValueChecks.requireNotNullOrEmpty(playlistId, "playlistId");
-			this.#provider = provider;
-			this.#target = target;
-			this.#playlistId = playlistId;
-			this.#videoId = videoId;
-			this.#showOnInit = showOnInit;
-			this.#autoplay = autoplay;
-			this.#extra = extra;
-			this.#format = toFormat(format) ?? FORMATS.LANDSCAPE;
-			this.#mute = toBoolean(mute);
-			this.#source = source;
-			this.#key = key ?? `${this.#provider}:playlist:${this.#playlistId}`;
-		}
-		get key() {
-			return this.#key;
-		}
-		get isPlaylist() {
-			return true;
-		}
-		get provider() {
-			return this.#provider;
-		}
-		get target() {
-			return this.#target;
-		}
-		get playlistId() {
-			return this.#playlistId;
-		}
-		get videoId() {
-			return this.#videoId;
-		}
-		get videos() {
-			return Object.freeze([...this.#videos]);
-		}
-		get showOnInit() {
-			return this.#showOnInit;
-		}
-		get autoplay() {
-			return this.#autoplay;
-		}
-		get extra() {
-			return this.#extra;
-		}
-		get format() {
-			return this.#format;
-		}
-		get mute() {
-			return this.#mute;
-		}
-		get source() {
-			return this.#source;
-		}
-		addVideo(video) {
-			this.#videos.push(video);
-		}
-		setVideos(videos) {
-			this.#videos = [...videos];
-		}
-	};
 	// src/providers/youtube/YouTubeThumbnailUrlBuilder.js
 	var YouTubeThumbnailUrlBuilder = class YouTubeThumbnailUrlBuilder {
 		static #BASE_URL = "https://i.ytimg.com/vi";
@@ -2229,9 +2211,6 @@
 	// src/providers/youtube/YouTubeInfoParser.js
 	var YouTubeInfoParser = class extends InfoParser {
 		#thumbnailUrlBuilder;
-		/**
-		* @param {{ thumbnailUrlBuilder?: YouTubeThumbnailUrlBuilder | null }} [options]
-		*/
 		constructor({ thumbnailUrlBuilder = null } = {}) {
 			super();
 			this.#thumbnailUrlBuilder = thumbnailUrlBuilder ?? new YouTubeThumbnailUrlBuilder();
@@ -2566,7 +2545,7 @@
 		* and so that it follows the region (fs, controls). The caller reloads the iframe when `changed`.
 		* @returns {{src: string, changed: boolean}}
 		*/
-		prepareAdopted(src, { fullscreen = true, controls = true } = {}) {
+		prepareAdopted(src, { fullscreen = true, controls = true, related = true } = {}) {
 			let url;
 			try {
 				url = new URL(src);
@@ -2586,7 +2565,8 @@
 			if (this.#origin) set("origin", this.#origin);
 			for (const [name, value] of Object.entries(this.#viewParams({
 				fullscreen,
-				controls
+				controls,
+				related
 			}))) set(name, value);
 			return {
 				src: url.href,
@@ -4784,29 +4764,28 @@
 			}));
 			const seasons = this.#options.seasons;
 			const groups = seasons === false ? null : groupBySeason(items, Array.isArray(seasons) ? seasons : null);
-			if (!groups) {
-				for (let index = 0; index < items.length; index++) scroll.appendChild(this.#renderItem(items, index));
-				return;
-			}
-			if (this.#collapsed === null) {
-				const at = this.#current ?? 0;
-				this.#collapsed = new Set(groups.filter((g) => at < g.start || at >= g.end).map((g) => g.label));
-			}
-			for (const { label, start, end } of groups) {
-				const collapsed = this.#collapsed.has(label);
-				const group = document.createElement("div");
-				group.className = "lp-group";
-				group.dataset.label = label;
-				if (collapsed) group.dataset.collapsed = "";
-				const body = document.createElement("div");
-				body.className = "lp-group-items";
-				for (let index = start; index < end; index++) body.appendChild(this.#renderItem(items, index));
-				group.append(this.#groupRenderer.render({
-					label,
-					count: end - start,
-					collapsed
-				}), body);
-				scroll.appendChild(group);
+			if (!groups) for (let index = 0; index < items.length; index++) scroll.appendChild(this.#renderItem(items, index));
+			else {
+				if (this.#collapsed === null) {
+					const at = this.#current ?? 0;
+					this.#collapsed = new Set(groups.filter((g) => at < g.start || at >= g.end).map((g) => g.label));
+				}
+				for (const { label, start, end } of groups) {
+					const collapsed = this.#collapsed.has(label);
+					const group = document.createElement("div");
+					group.className = "lp-group";
+					group.dataset.label = label;
+					if (collapsed) group.dataset.collapsed = "";
+					const body = document.createElement("div");
+					body.className = "lp-group-items";
+					for (let index = start; index < end; index++) body.appendChild(this.#renderItem(items, index));
+					group.append(this.#groupRenderer.render({
+						label,
+						count: end - start,
+						collapsed
+					}), body);
+					scroll.appendChild(group);
+				}
 			}
 			if (this.#current != null) {
 				const row = this.#scroll.querySelector(`[data-index="${this.#current}"]`);
@@ -6223,11 +6202,13 @@
 			};
 			this.#replay(index);
 		}
-		/** Only a list whose length is known can tell that the item that ended is not the last one. */
+		/** Tells whether the item that ended is followed by another one in the list. */
 		#hasNext(endedIndex) {
-			const total = this.#region.current.videoIds?.length ?? 0;
+			const total = this.#region.itemCount;
 			const index = endedIndex ?? this.#region.currentIndex;
-			return total > 1 && index != null && index < total - 1;
+			if (index == null) return false;
+			if (!(total > 0)) return true;
+			return index < total - 1;
 		}
 		/** The list went to another item after our restart: ask again, a few times. */
 		#follow(index) {

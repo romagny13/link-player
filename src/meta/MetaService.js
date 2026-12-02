@@ -25,7 +25,9 @@ export class MetaService {
     async #enrich(info, force) {
         const resolver = this.#resolvers[info.provider];
         if (!resolver) return false;
+
         if (info.provider === "youtube" && !info.isPlaylist && !force && this.#scope !== "all") return false;
+
         const items = await resolver.resolve(info, { force });
         if (!items?.length) return false;
         if (info.isPlaylist) {

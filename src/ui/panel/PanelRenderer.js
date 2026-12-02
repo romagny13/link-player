@@ -467,35 +467,34 @@ export class PanelRenderer {
         if (!groups) {
             for (let index = 0; index < items.length; index++)
                 scroll.appendChild(this.#renderItem(items, index));
-            return;
-        }
+        } else {
+            // First draw: only the season that is playing is unfolded. Afterward the choice of the user is kept.
+            if (this.#collapsed === null) {
+                const at = this.#current ?? 0;
+                this.#collapsed = new Set(
+                    groups.filter((g) => at < g.start || at >= g.end).map((g) => g.label)
+                );
+            }
 
-        // First draw: only the season that is playing is unfolded. Afterward the choice of the user is kept.
-        if (this.#collapsed === null) {
-            const at = this.#current ?? 0;
-            this.#collapsed = new Set(
-                groups.filter((g) => at < g.start || at >= g.end).map((g) => g.label)
-            );
-        }
+            for (const {label, start, end} of groups) {
+                const collapsed = this.#collapsed.has(label);
 
-        for (const {label, start, end} of groups) {
-            const collapsed = this.#collapsed.has(label);
+                const group = document.createElement("div");
+                group.className = "lp-group";
+                group.dataset.label = label;
+                if (collapsed) group.dataset.collapsed = "";
 
-            const group = document.createElement("div");
-            group.className = "lp-group";
-            group.dataset.label = label;
-            if (collapsed) group.dataset.collapsed = "";
+                const body = document.createElement("div");
+                body.className = "lp-group-items";
+                for (let index = start; index < end; index++)
+                    body.appendChild(this.#renderItem(items, index));
 
-            const body = document.createElement("div");
-            body.className = "lp-group-items";
-            for (let index = start; index < end; index++)
-                body.appendChild(this.#renderItem(items, index));
-
-            group.append(
-                this.#groupRenderer.render({label, count: end - start, collapsed}),
-                body
-            );
-            scroll.appendChild(group);
+                group.append(
+                    this.#groupRenderer.render({label, count: end - start, collapsed}),
+                    body
+                );
+                scroll.appendChild(group);
+            }
         }
 
         if (this.#current != null) {

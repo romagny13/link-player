@@ -4,7 +4,8 @@
 
 **[Live examples →](https://romagny13.github.io/link-player/demo/)**
 
-Turn plain links, code definitions or existing iframes into **YouTube** and **OK.ru** players, rendered in the container of your choice. Vanilla JS, ES modules, no framework, no DOM observer, and no YouTube API script to load.
+Turn plain links, code definitions or existing iframes into **YouTube**, **OK.ru** and **TikTok** players, rendered in the container of your choice. Vanilla JS, ES modules, no framework, no DOM observer, and no YouTube API script to load.
+
 
 ```js
 const lp = new LinkPlayer();                          // links with [data-link] become players

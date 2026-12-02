@@ -19,7 +19,7 @@ export class YouTubeEmbedSrcBuilder {
 
     buildVideoSrc(videoId, {autoplay, startSeconds, mute, fullscreen, controls, related} = {}) {
         if (!videoId) throw new TypeError("buildVideoSrc(): videoId is required");
-        const q = this.#params({autoplay, startSeconds, mute, fullscreen, controls,related});
+        const q = this.#params({autoplay, startSeconds, mute, fullscreen, controls, related});
         return this.#url(encodeURIComponent(videoId), q);
     }
 
@@ -27,7 +27,7 @@ export class YouTubeEmbedSrcBuilder {
         if (!Array.isArray(videoIds) || !videoIds.length)
             throw new TypeError("buildVideoListSrc(): a non-empty array is required");
 
-        const q = this.#params({autoplay, startSeconds, mute, fullscreen, controls,related});
+        const q = this.#params({autoplay, startSeconds, mute, fullscreen, controls, related});
         q.set("playlist", videoIds.join(","));
         return this.#url(encodeURIComponent(videoIds[0]), q);
     }
@@ -35,7 +35,7 @@ export class YouTubeEmbedSrcBuilder {
     buildPlaylistSrc(playlistId, {autoplay, videoId, mute, fullscreen, controls, related} = {}) {
         if (!playlistId) throw new TypeError("buildPlaylistSrc(): playlistId is required");
 
-        const q = this.#params({autoplay, mute, fullscreen, controls,related});
+        const q = this.#params({autoplay, mute, fullscreen, controls, related});
         q.set("list", playlistId);
         return this.#url(videoId ? encodeURIComponent(videoId) : "videoseries", q);
     }
@@ -45,7 +45,7 @@ export class YouTubeEmbedSrcBuilder {
      * and so that it follows the region (fs, controls). The caller reloads the iframe when `changed`.
      * @returns {{src: string, changed: boolean}}
      */
-    prepareAdopted(src, {fullscreen = true, controls = true} = {}) {
+    prepareAdopted(src, {fullscreen = true, controls = true, related = true} = {}) {
         let url;
         try {
             url = new URL(src);
@@ -60,7 +60,8 @@ export class YouTubeEmbedSrcBuilder {
         };
         set("enablejsapi", "1");
         if (this.#origin) set("origin", this.#origin);
-        for (const [name, value] of Object.entries(this.#viewParams({fullscreen, controls}))) set(name, value);
+        for (const [name, value] of Object.entries(this.#viewParams({fullscreen, controls, related})))
+            set(name, value);
         return {src: url.href, changed};
     }
 
@@ -71,11 +72,11 @@ export class YouTubeEmbedSrcBuilder {
             ...(fullscreen ? {} : {fs: "0"}),
             // controls=0 hides the control bar (and its fullscreen button); disablekb=1 turns off its shortcuts.
             ...(controls ? {} : {controls: "0", disablekb: "1"}),
-            ...related ? {} : { rel: "0" }
+            ...related ? {} : {rel: "0"}
         };
     }
 
-    #params({autoplay, startSeconds, mute, fullscreen, controls,related} = {}) {
+    #params({autoplay, startSeconds, mute, fullscreen, controls, related} = {}) {
         const q = new URLSearchParams();
         if (this.#enablejsapi) {
             q.set("enablejsapi", "1");
@@ -84,7 +85,7 @@ export class YouTubeEmbedSrcBuilder {
         if (autoplay) q.set("autoplay", "1");
         if (mute) q.set("mute", "1");
         if (startSeconds > 0) q.set("start", String(Math.floor(startSeconds)));
-        for (const [name, value] of Object.entries(this.#viewParams({fullscreen, controls,related})))
+        for (const [name, value] of Object.entries(this.#viewParams({fullscreen, controls, related})))
             q.set(name, value);
         return q;
     }
