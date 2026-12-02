@@ -49,7 +49,7 @@
 </div>
 
 <script type="module">
-    import {ItemLoopBehavior, LinkPlayer, LoopBehavior} from "../src/index.js";
+    import {LinkPlayer, LoopBehavior} from "../src/index.js";
 
     const playlistBtn = document.getElementById("loop-playlist");
     const videoBtn = document.getElementById("loop-item");
@@ -60,21 +60,19 @@
     });
     const region = player.getRegion("video");
 
-    const videoLoop = new LoopBehavior({enabled: false}); // true = active dès le départ
-    const listLoop = new ItemLoopBehavior();
+    const loop = new LoopBehavior();
 
     region
-        .use(videoLoop)
-        .use(listLoop);
+        .use(loop);
 
     playlistBtn.addEventListener('click', () => {
-        listLoop.toggle();
+        loop.setMode("list");
         playlistBtn.setAttribute("aria-pressed", "true");
         videoBtn.setAttribute("aria-pressed", "false");
 
     });
     videoBtn.addEventListener('click', () => {
-        videoLoop.toggle();
+        loop.setMode("video");
         playlistBtn.setAttribute("aria-pressed", "false");
         videoBtn.setAttribute("aria-pressed", "true");
     });

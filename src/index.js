@@ -45,7 +45,6 @@ export {MuteBehavior} from "./behaviors/MuteBehavior.js";
 export {PanelBehavior} from "./behaviors/PanelBehavior.js";
 export {PersistenceBehavior} from "./behaviors/PersistenceBehavior.js";
 export {LoopBehavior} from "./behaviors/LoopBehavior.js";
-export {ItemLoopBehavior} from "./behaviors/ItemLoopBehavior.js";
 export {PlayButtonBehavior} from "./behaviors/PlayButtonBehavior.js";
 
 // ── Metadata ──

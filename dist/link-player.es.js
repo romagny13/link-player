@@ -6093,29 +6093,27 @@ function tooltipData(info) {
 	};
 }
 // src/behaviors/LoopBehavior.js
+var LoopMode = Object.freeze({
+	OFF: "off",
+	VIDEO: "video",
+	LIST: "list"
+});
+var MODES = new Set(Object.values(LoopMode));
+var CYCLE = [
+	LoopMode.OFF,
+	LoopMode.VIDEO,
+	LoopMode.LIST
+];
 /** Two restarts closer than this are treated as a broken video that "ends" at once: stop looping it. */
-var MIN_RESTART_GAP_MS$1 = 1e3;
+var MIN_RESTART_GAP_MS = 1e3;
 /** An item change this close to the end of the video that was playing is a move by the list. */
 var END_NEAR_S = 2;
 /** After a restart, how long a move by the list is corrected, and how many times. */
 var WATCH_MS = 2500;
 var MAX_RETRIES = 3;
-/**
-* ROLE: replay the CURRENT VIDEO when it ends (ItemLoopBehavior loops the whole list), and let the page
-* switch it on and off.
-*
-*   const loop = new LoopBehavior();
-*   region.use(loop);
-*   loop.toggle();
-*   loop.on("change", ({enabled}) => …);
-*
-* Why the index is remembered while playing: when "ended" arrives, a playlist may already point to the next
-* item. And after the restart, the player may still move on by itself: for a short time, a move to another
-* item is answered by asking for the looped video again.
-*/
-var LoopBehavior = class {
+var LoopBehavior = class LoopBehavior {
 	#region = null;
-	#enabled;
+	#mode;
 	#events = new Emitter();
 	#offs = [];
 	#lastRestart = 0;
@@ -6124,33 +6122,44 @@ var LoopBehavior = class {
 	#duration = null;
 	/** {index, until, retries} while a restart is being watched. */
 	#watch = null;
-	/** @param {{enabled?: boolean}} [options] enabled: looping is on from the start (default: off). */
-	constructor({ enabled = false } = {}) {
-		this.#enabled = Boolean(enabled);
+	/** @param {{mode?: "off"|"video"|"list"}} [options] mode: what is looped from the start (default: "off"). */
+	constructor({ mode = LoopMode.OFF } = {}) {
+		this.#mode = LoopBehavior.#check(mode);
 	}
+	static #check(mode) {
+		if (!MODES.has(mode)) throw new TypeError(`LoopBehavior: unknown mode ${JSON.stringify(mode)} (expected ${[...MODES].join(", ")})`);
+		return mode;
+	}
+	get mode() {
+		return this.#mode;
+	}
+	/** True when something is looped (mode is not "off"). */
 	get enabled() {
-		return this.#enabled;
+		return this.#mode !== LoopMode.OFF;
 	}
-	/** @returns {boolean} the new state. */
-	set(enabled) {
-		const next = Boolean(enabled);
-		if (next !== this.#enabled) {
-			this.#enabled = next;
-			if (!next) this.#watch = null;
-			this.#events.emit("change", { enabled: next });
+	/** @returns {"off"|"video"|"list"} the new mode. */
+	setMode(mode) {
+		const next = LoopBehavior.#check(mode);
+		if (next !== this.#mode) {
+			this.#mode = next;
+			this.#watch = null;
+			this.#events.emit("change", {
+				mode: next,
+				enabled: next !== LoopMode.OFF
+			});
 		}
-		return this.#enabled;
+		return this.#mode;
 	}
-	enable() {
-		return this.set(true);
+	/** off → video → list → off. @returns {string} the new mode. */
+	cycle() {
+		return this.setMode(CYCLE[(CYCLE.indexOf(this.#mode) + 1) % CYCLE.length]);
 	}
-	disable() {
-		return this.set(false);
+	/** `mode` ↔ "off": switches that mode on, or off when it already is the current one. @returns {string} the new mode. */
+	toggle(mode = LoopMode.VIDEO) {
+		LoopBehavior.#check(mode);
+		return this.setMode(this.#mode === mode ? LoopMode.OFF : mode);
 	}
-	toggle() {
-		return this.set(!this.#enabled);
-	}
-	/** `change` → `{enabled}`. @returns {() => void} unsubscribe */
+	/** `change` → `{mode, enabled}`. @returns {() => void} unsubscribe */
 	on(type, handler) {
 		return this.#events.on(type, handler);
 	}
@@ -6172,7 +6181,7 @@ var LoopBehavior = class {
 	#onState(state, index) {
 		if (state === "playing") {
 			if (!this.#watching()) this.#playing = index ?? this.#region.currentIndex;
-		} else if (state === "ended") this.#onEnded();
+		} else if (state === "ended") this.#onEnded(index);
 	}
 	#onItem(index) {
 		const region = this.#region;
@@ -6180,15 +6189,18 @@ var LoopBehavior = class {
 		this.#time = null;
 		if (this.#watching()) return this.#follow(index);
 		if (region.playerState !== "playing" || index === this.#playing) return;
-		if (this.#enabled && atEnd) return this.#onEnded();
+		if (this.#mode === LoopMode.VIDEO && atEnd) return this.#onEnded();
 		this.#playing = index;
 	}
-	#onEnded() {
+	#onEnded(endedIndex) {
 		const region = this.#region;
-		if (!this.#enabled || !region?.current) return;
-		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS$1) return;
+		if (this.#mode === LoopMode.OFF || !region?.current) return;
+		const isList = region.current.isPlaylist;
+		if (this.#mode === LoopMode.LIST && isList && this.#hasNext(endedIndex)) return;
+		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS) return;
 		this.#lastRestart = Date.now();
-		if (!region.current.isPlaylist) return void region.seekTo(0, { play: true });
+		if (!isList) return void region.seekTo(0, { play: true });
+		if (this.#mode === LoopMode.LIST) return void region.selectItem(0, { autoplay: true });
 		const index = this.#playing >= 0 ? this.#playing : region.currentIndex;
 		this.#watch = {
 			index,
@@ -6196,6 +6208,12 @@ var LoopBehavior = class {
 			retries: 0
 		};
 		this.#replay(index);
+	}
+	/** Only a list whose length is known can tell that the item that ended is not the last one. */
+	#hasNext(endedIndex) {
+		const total = this.#region.current.videoIds?.length ?? 0;
+		const index = endedIndex ?? this.#region.currentIndex;
+		return total > 1 && index != null && index < total - 1;
 	}
 	/** The list went to another item after our restart: ask again, a few times. */
 	#follow(index) {
@@ -6223,76 +6241,6 @@ var LoopBehavior = class {
 	}
 	#nearEnd() {
 		return this.#duration > 0 && this.#time != null && this.#time >= this.#duration - END_NEAR_S;
-	}
-};
-// src/behaviors/ItemLoopBehavior.js
-/** Two restarts closer than this are treated as a broken video that "ends" at once: stop looping it. */
-var MIN_RESTART_GAP_MS = 1e3;
-/**
-* ROLE: replay the whole LIST / PLAYLIST (LoopBehavior loops the current video).
-*  - a list / playlist: nothing while there is a next item (the player goes on by itself); when the LAST item
-*    ends, the list starts again at its first item. (A list whose length is unknown never loops: the last item
-*    cannot be told.)
-*  - a single video: back to 0:00 and play.
-*
-*   const listLoop = new ItemLoopBehavior();
-*   region.use(listLoop);
-*   listLoop.toggle();
-*   listLoop.on("change", ({enabled}) => …);
-*/
-var ItemLoopBehavior = class {
-	#region = null;
-	#enabled;
-	#events = new Emitter();
-	#off = [];
-	#lastRestart = 0;
-	/** @param {{enabled?: boolean}} [options] enabled: looping is on from the start (default: off). */
-	constructor({ enabled = false } = {}) {
-		this.#enabled = Boolean(enabled);
-	}
-	get enabled() {
-		return this.#enabled;
-	}
-	/** @returns {boolean} the new state. */
-	set(enabled) {
-		const next = Boolean(enabled);
-		if (next !== this.#enabled) {
-			this.#enabled = next;
-			this.#events.emit("change", { enabled: next });
-		}
-		return this.#enabled;
-	}
-	enable() {
-		return this.set(true);
-	}
-	disable() {
-		return this.set(false);
-	}
-	toggle() {
-		return this.set(!this.#enabled);
-	}
-	/** `change` → `{enabled}`. @returns {() => void} unsubscribe */
-	on(type, handler) {
-		return this.#events.on(type, handler);
-	}
-	attach(region) {
-		this.#region = region;
-		this.#off.push(region.on("state", ({ state }) => state === "ended" && this.#onEnded()));
-	}
-	dispose() {
-		this.#off.forEach((off) => off());
-		this.#off.length = 0;
-		this.#events.clear();
-		this.#region = null;
-	}
-	#onEnded() {
-		const region = this.#region;
-		if (!this.#enabled || !region?.current) return;
-		if (region.canGoNextItem) return;
-		if (Date.now() - this.#lastRestart < MIN_RESTART_GAP_MS) return;
-		this.#lastRestart = Date.now();
-		if (region.current.isPlaylist) region.selectItem(0, { autoplay: true });
-		else region.seekTo(0, { play: true });
 	}
 };
 // src/behaviors/PlayButtonBehavior.js
@@ -6362,6 +6310,6 @@ var PlayButtonBehavior = class {
 		}
 	}
 };
-export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemLoopBehavior, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruBridgeEvent, OkruIframeBridge, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlayButtonBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, TikTokBridgeEvent, TikTokEmbedSrcBuilder, TikTokIframeBridge, TikTokInfoParser, TikTokProvider, TikTokView, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeBridgeEvent, YouTubeDataApi, YouTubeIframeBridge, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
+export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruBridgeEvent, OkruIframeBridge, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlayButtonBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, TikTokBridgeEvent, TikTokEmbedSrcBuilder, TikTokIframeBridge, TikTokInfoParser, TikTokProvider, TikTokView, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeBridgeEvent, YouTubeDataApi, YouTubeIframeBridge, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, toFullscreenMode };
 
 //# sourceMappingURL=link-player.es.js.map
