@@ -25,6 +25,7 @@ lp.on("state", ({region, state}) => { /* playing, paused, ended */ });
 - **Three ways to declare videos**: HTML links, JavaScript definitions, or adopted `<iframe>`s. Without JavaScript, links still open the video page.
 - **YouTube Shorts and formats.** Landscape, portrait (9/16, Shorts are detected) or square, exposed on the container for your CSS.
 - **Fullscreen your way.** Keep the embed's own button (`native`), use a button of ours that puts the *whole region* in fullscreen so the panel stays visible (`host`), or turn fullscreen off (`off`). Falls back to a CSS fullscreen where the browser refuses (iPhone).
+- **Web component.** Drop `<link-player>` on the page: scoped discovery, attributes for options, `lp-change` / `lp-state` / `lp-error` events, and a small DOM API on the element.
 - **Your own controls.** Hide the embed's control bar (`controls: false`) and drive the player from your page, with a ready-made play / pause button that keeps its own state.
 - **Autoplay that works.** Start muted to play on page load, mute / unmute from your own button.
 - **Titles, channels and durations** completed through the YouTube Data API (cached), with your declared values always winning.
@@ -864,6 +865,205 @@ A **view** extends `MediaView`. It exposes `root` (the iframe), `owned`, `kind`,
 
 ---
 
+## Web component: `<link-player>`
+
+A custom element that creates a **scoped** `LinkPlayer` whose root is the element itself. Links, regions and iframes **inside** the tag are discovered automatically; content outside is ignored. Useful when you want declarative markup, several independent players on one page, or framework-friendly integration.
+
+```html
+<link-player default-target="main" fullscreen="host">
+  <a data-link href="https://youtu.be/dQw4w9WgXcQ" data-title="Demo">Watch</a>
+  <div data-region="main"></div>
+</link-player>
+```
+
+### Loading
+
+**ES module** (after `npm run build`):
+
+```html
+<script type="module">
+  import {defineLinkPlayer} from "./dist/link-player.es.js";
+  defineLinkPlayer();          // registers <link-player>
+</script>
+```
+
+**UMD**:
+
+```html
+<script src="dist/link-player.min.js"></script>
+<script>
+  LinkPlayer.defineLinkPlayer();   // or: defineLinkPlayer from the named exports on the global
+</script>
+```
+
+`defineLinkPlayer(tagName?, registry?)` is **idempotent**: calling it twice with the same tag does nothing harmful. The default tag is `"link-player"`. It returns the registered class, or `null` when `customElements` is missing (SSR / Node).
+
+With the source tree:
+
+```js
+import {defineLinkPlayer} from "./src/element/LinkPlayerElement.js";
+defineLinkPlayer();
+```
+
+### Attributes
+
+Attributes map to the same options as `new LinkPlayer({...})`. They are read when the element is connected and again when an attribute changes (the player is rebuilt).
+
+**Strings**
+
+| Attribute | Option |
+|---|---|
+| `default-target` | `defaultTarget` |
+| `current-behavior` | `currentBehavior` |
+| `boundary-behavior` | `boundaryBehavior` |
+| `end-behavior` | `endBehavior` |
+| `fullscreen` | `fullscreen` (`native` \| `host` \| `off`) |
+| `active-class` | `activeClass` |
+| `youtube-api-key` | `youtubeApiKey` |
+| `youtube-meta-scope` | `youtubeMetaScope` |
+| `okru-embed-base-url` | `okruEmbedBaseUrl` |
+
+**Booleans** (present / `""` / `"true"` → true; `"false"` / `"0"` / `"no"` → false)
+
+| Attribute | Option |
+|---|---|
+| `controls` | `controls` |
+| `related` | `related` |
+| `panel` | `panel` |
+| `tooltip` | `tooltip` |
+| `use-storage` | `useStorage` |
+| `scan-embeds` | `scanEmbeds` |
+| `active-when-playing` | `activeWhenPlaying` |
+
+Example:
+
+```html
+<link-player
+  default-target="main"
+  fullscreen="host"
+  controls="false"
+  panel
+  active-class="is-on"
+>
+  <a data-link href="https://www.youtube.com/watch?v=ID">Clip</a>
+  <div data-region="main"></div>
+</link-player>
+```
+
+Options that cannot be expressed as attributes (definitions, custom renderers, store, registry...) go through the **`options` property**, which wins over attributes:
+
+```js
+const el = document.querySelector("link-player");
+el.options = {
+  definitions: [
+    {url: "https://youtu.be/ID", target: "main", title: "Intro"}
+  ],
+  panelOptions: {open: false, seasons: false},
+  onChange: (e) => console.log(e.reason, e.info?.key)
+};
+// If the element is already connected, the player is rebuilt on the next microtask.
+```
+
+### Events
+
+The element re-emits the lib events as **bubbling** `CustomEvent`s. The payload is in `event.detail` (same shape as `lp.on(...)`).
+
+| DOM event | Lib event |
+|---|---|
+| `lp-change` | `change` |
+| `lp-state` | `state` |
+| `lp-error` | `error` |
+
+```js
+document.querySelector("link-player").addEventListener("lp-change", (e) => {
+  const {region, info, item, reason} = e.detail;
+  console.log(region.name, reason, item?.title ?? info.key);
+});
+```
+
+### Element API
+
+| Member | Purpose |
+|---|---|
+| `player` | The underlying `LinkPlayer` instance (`null` until connected and built) |
+| `options` | Getter / setter for the options object (merged over attributes) |
+| `scan()` | Forwarded to `player.scan()` |
+| `getRegion(name)` | Forwarded; returns `null` if there is no player yet |
+| `navigate(name, key, options)` | Forwarded |
+| `nextInfo(name, options)` / `previousInfo(name, options)` | Forwarded; return `false` when there is no player |
+
+```js
+const el = document.querySelector("link-player");
+el.scan();
+el.getRegion("main")?.togglePlay();
+el.navigate("main", "youtube:ID", {autoplay: true});
+```
+
+For history, items, sound and visibility, use the region: `el.getRegion("main")` (see [Region API](#region-api)).
+
+### Dynamic content
+
+Unlike a bare `LinkPlayer`, the element **observes** its own subtree (`MutationObserver`). Adding or removing `[data-link]`, `[data-region]` or candidate iframes inside the tag triggers a rescan on the next animation frame. You do **not** need to call `scan()` after injecting markup **into** the element; call it only if you change things the observer does not treat as relevant, or if you prefer to drive discovery yourself.
+
+Nodes the library adds itself (panel, toggle, fullscreen button...) are ignored so they do not cause a rescan loop.
+
+### Scope and several players
+
+Each `<link-player>` is an independent instance with `scope` set to that element:
+
+```html
+<link-player default-target="a">
+  <a data-link href="https://youtu.be/AAA">A</a>
+  <div data-region="a"></div>
+</link-player>
+
+<link-player default-target="b" fullscreen="off">
+  <a data-link href="https://youtu.be/BBB">B</a>
+  <div data-region="b"></div>
+</link-player>
+```
+
+Links outside any `<link-player>` are not bound by these instances. To also handle the rest of the page, create a classic `new LinkPlayer()` (global) **after** the custom elements, or put those links inside another `<link-player>`.
+
+### Lifecycle
+
+- **Connected**: styles are injected, a `LinkPlayer` is built from attributes + `options`, and a subtree observer is started. If the document is still loading, the build waits for `DOMContentLoaded`.
+- **Attribute change**: the player is disposed and rebuilt on a microtask (coalesced if several attributes change at once).
+- **Disconnected**: the observer is stopped and `player.dispose()` is called.
+
+### Minimal complete example
+
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>LinkPlayer element</title>
+  <style>
+    link-player { display: block; max-width: 640px; }
+    [data-region] iframe { width: 100%; aspect-ratio: 16 / 9; height: auto; border: 0; }
+  </style>
+</head>
+<body>
+  <link-player default-target="main" fullscreen="host">
+    <p>
+      <a data-link href="https://www.youtube.com/watch?v=dQw4w9WgXcQ" data-title="Demo">Play demo</a>
+    </p>
+    <div data-region="main"></div>
+  </link-player>
+
+  <script type="module">
+    import {defineLinkPlayer} from "./dist/link-player.es.js";
+    defineLinkPlayer();
+  </script>
+</body>
+</html>
+```
+
+Serve over `http(s)` (for example `npx vite`). Same origin rules as the rest of the library apply.
+```
+
+
 ## Project layout
 
 ```
@@ -871,6 +1071,7 @@ src/
   LinkPlayer.js            composition root: builds the parts, wires them, scans the page
   umd.js                   entry of the UMD build
   core/                    Region, RegionCatalog, NavigationJournal
+  element/                 LinkPlayerElement (`<link-player>`), defineLinkPlayer()
   page/                    RegionHost (discovery), CommandBinder (link -> command)
   meta/                    MetaService, metaMerge (completes the metadata of an info)
   behaviors/               Format, Meta, Mute, Fullscreen, Panel, Persistence, ActiveLink (+ Loop, PlayButton: optional)

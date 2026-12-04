@@ -78,6 +78,7 @@ export class LinkPlayer {
                     tooltip = true,
                     currentBehavior = "toggle",
                     boundaryBehavior = "stop",
+                    endBehavior = "items",
                     fullscreen = "native",
                     controls = true,
                     related = true,
@@ -143,6 +144,7 @@ export class LinkPlayer {
         this.#regionOptions = {
             currentBehavior,
             boundaryBehavior,
+            endBehavior,
             fullscreen: toFullscreenMode(fullscreen, "native"),
             controls,
             related,

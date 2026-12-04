@@ -68,8 +68,10 @@ export class FullscreenBehavior {
         this.#remove();
     }
 
-    #sync({view, reason}) {
+    #sync({ view, reason }) {
         const host = this.#region.element;
+        const unsafeHost = view?.owned === false && (host === document.body || host === document.documentElement);
+        if (!(host && view?.root && reason !== "detach" && this.#region.fullscreenMode === "host") || unsafeHost) return this.#remove();
         const wanted = host && view?.root && reason !== "detach" && this.#region.fullscreenMode === "host";
         if (!wanted) return this.#remove();
         if (host !== this.#host) {

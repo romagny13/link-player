@@ -70,3 +70,6 @@ export {Emitter} from "./utils/Emitter.js";
 export {MemoryStore, JsonStore, defaultStore} from "./utils/storage.js";
 export {AUTOPLAY_MODES, FORMATS, SOURCE_KINDS} from "./utils/helpers.js";
 export {FULLSCREEN_MODES, toFullscreenMode} from "./utils/fullscreen.js";
+
+// Web components
+export { LinkPlayerElement, defineLinkPlayer } from "./element/LinkPlayerElement.js";

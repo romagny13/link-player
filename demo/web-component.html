@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Title</title>
+</head>
+<body>
+
+<link-player default-target="main" fullscreen="host" end-behavior="infos">
+    <a data-link href="https://youtu.be/dQw4w9WgXcQ">Video 1</a>
+    <a data-link href="https://www.youtube.com/watch_videos?video_ids=z2sv_RsNwM4,-xiF9YIIUk4">Playlist</a>
+    <div data-region="main"></div>
+</link-player>
+
+<script type="module">
+    import { defineLinkPlayer } from "../dist/link-player.es.js";
+    defineLinkPlayer();
+
+    const el = document.querySelector("link-player");
+    el.addEventListener("lp-change", (e) => console.log(e.detail.info.key));
+    // el.options = {youtubeApiKey: "..."};
+</script>
+
+</body>
+</html>

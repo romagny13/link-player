@@ -1031,7 +1031,12 @@ describe("Region", () => {
 
             region.adopt(iframe, info);
 
-            expect(factory.adopt).toHaveBeenCalledWith(iframe, info, {"controls": true,"fullscreen": true,"related": true});
+            expect(factory.adopt).toHaveBeenCalledWith(iframe, info, {
+                controls: true,
+                fullscreen: true,
+                related: true,
+                autoAdvance: true,
+            });
             expect(region.view).toBe(views[0]);
             expect(region.current).toBe(info);
             expect(region.has(info.key)).toBe(true);

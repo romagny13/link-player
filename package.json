@@ -4,9 +4,10 @@
   "unpkg": "./dist/link-player.min.js",
   "exports": {
     ".": { "import": "./dist/link-player.es.js", "default": "./dist/link-player.js" },
-    "./src/*": "./src/*"
+    "./src/*": "./src/*",
+    "./element": "./dist/link-player-element.es.js"
   },
-  "sideEffects": false,
+  "sideEffects": ["./dist/link-player-element.es.js", "./src/element/auto.js"],
   "type": "module",
   "files": [
     "dist"

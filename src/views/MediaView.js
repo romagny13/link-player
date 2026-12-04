@@ -82,6 +82,9 @@ export class MediaView {
     /** Sends a raw command to the player. Returns false when this view cannot. Provider-specific names: it is an escape hatch. */
     command(name, args = null) { return false; }
 
+    /** Called when an existing iframe is adopted (load() is never called for it). */
+    attachInfo(info) {}
+
     dispose() {
         this.#listeners.clear();
         this.#root = null;

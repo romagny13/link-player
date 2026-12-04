@@ -19,6 +19,10 @@ export class YouTubeView extends MediaView {
     #fullscreen;
     #controls;
     #related;
+    #autoAdvance;
+    #info = null;
+    #index = 0;
+    #revert = null;
     #bridge = null;
 
     constructor({
@@ -27,7 +31,8 @@ export class YouTubeView extends MediaView {
                     iframe = null,
                     fullscreen = true,
                     controls = true,
-                    related = true
+                    related = true,
+                    autoAdvance = true
                 }) {
         super();
         this.#builder = builder;
@@ -35,6 +40,7 @@ export class YouTubeView extends MediaView {
         this.#fullscreen = fullscreen;
         this.#controls = controls;
         this.#related = related;
+        this.#autoAdvance = autoAdvance;
         if (iframe) {
             this.#prepareAdopted(iframe);
             this.#attach(iframe, false);
@@ -55,6 +61,10 @@ export class YouTubeView extends MediaView {
     }
 
     load(info, {autoplay = false, index = 0} = {}) {
+        this.#info = info;
+        this.#index = index;
+        this.#revert = null;
+
         const verb = autoplay ? "load" : "cue";
         if (!this.root) {
             this.#attach(this.#createIframe(this.#src(info, {autoplay, index})), true);
@@ -83,6 +93,7 @@ export class YouTubeView extends MediaView {
     }
 
     play() {
+        this.#revert = null;
         this.#bridge?.command("playVideo");
     }
 
@@ -91,24 +102,30 @@ export class YouTubeView extends MediaView {
     }
 
     next() {
+        this.#revert = null;
         this.#bridge?.command("nextVideo");
     }
 
     previous() {
+        this.#revert = null;
         this.#bridge?.command("previousVideo");
     }
 
     playAt(index) {
+        this.#revert = null;
         this.#bridge?.command("playVideoAt", [index]);
     }
 
     seekTo(seconds, {play = true} = {}) {
+        this.#revert = null;
         this.#bridge?.command("seekTo", [seconds, true]);
         if (play) this.#bridge?.command("playVideo");
     }
 
     /** One postMessage, the iframe is kept. Without autoplay the item is only cued. */
     selectItem(info, index, {autoplay = true} = {}) {
+        this.#revert = null;
+        this.#index = index;
         if (autoplay) return this.playAt(index);
         if (info instanceof VideoListInfo) this.#bridge?.command("cuePlaylist", [info.videoIds, index, 0]);
         else if (info instanceof PlaylistInfo)
@@ -138,6 +155,10 @@ export class YouTubeView extends MediaView {
         return true;
     }
 
+    attachInfo(info) {
+        this.#info = info;
+    }
+
     dispose() {
         this.#bridge?.disconnect();
         this.#bridge = null;
@@ -161,13 +182,20 @@ export class YouTubeView extends MediaView {
     #onBridgeEvent(e) {
         switch (e.type) {
             case YouTubeBridgeEvent.PlaylistIndexChange:
-                return this.emit({type: "itemChange", index: e.index});
+                if (this.#revert !== null) {
+                    const back = this.#revert;
+                    this.#revert = null;
+                    return this.#revertTo(back);
+                }
+                this.#index = e.index;
+                return this.emit({ type: "itemChange", index: e.index });
             case YouTubeBridgeEvent.VideoPlay:
                 return this.emit({type: "state", state: "playing"});
             case YouTubeBridgeEvent.VideoPause:
                 return this.emit({type: "state", state: "paused"});
             case YouTubeBridgeEvent.VideoEnded:
-                return this.emit({type: "state", state: "ended"});
+                if (!this.#autoAdvance) this.#revert = this.#index;
+                return this.emit({ type: "state", state: "ended", index: this.#index });
             case YouTubeBridgeEvent.VolumeChange:
             case YouTubeBridgeEvent.MuteChange:
                 return this.emit({
@@ -180,6 +208,14 @@ export class YouTubeView extends MediaView {
             case YouTubeBridgeEvent.Error:
                 return this.emit({type: "error", error: new Error(`YouTube player error ${e.code}`)});
         }
+    }
+
+    #revertTo(index) {
+        this.#bridge.command("pauseVideo");
+        const info = this.#info;
+        if (info instanceof VideoListInfo) this.#bridge.command("cuePlaylist", [info.videoIds, index, 0]);
+        else if (info instanceof PlaylistInfo) this.#bridge.command("cuePlaylist", [{ list: info.playlistId, listType: "playlist", index, startSeconds: 0 }]);
+        else this.#bridge.command("playVideoAt", [index]);
     }
 
     #src(info, {autoplay, index}) {

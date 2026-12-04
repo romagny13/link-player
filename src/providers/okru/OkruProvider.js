@@ -32,11 +32,14 @@ export class OkruProvider extends MediaProvider {
         return this.#infoParser.parseDefinition(definition);
     }
 
-    createView({iframe = null, fullscreen = true, controls = true} = {}) {
+    createView({iframe = null, fullscreen = true, controls = true, autoAdvance = true} = {}) {
         return new OkruView({
             urlBuilder: this.#urlBuilder,
             createIframe: (src) => this.#iframes.create("okru", src, {fullscreen}),
-            iframe, fullscreen, controls
+            iframe,
+            fullscreen,
+            controls,
+            autoAdvance
         });
     }
 }

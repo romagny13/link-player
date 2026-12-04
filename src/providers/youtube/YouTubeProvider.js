@@ -32,11 +32,15 @@ export class YouTubeProvider extends MediaProvider {
         return this.#infoParser.parseDefinition(definition);
     }
 
-    createView({ iframe = null, fullscreen = true, controls = true, related = true } = {}) {
+    createView({iframe = null, fullscreen = true, controls = true, related = true, autoAdvance = true} = {}) {
         return new YouTubeView({
             builder: this.#embedSrcBuilder,
-            createIframe: (src) => this.#iframes.create("youtube", src, { fullscreen }),
-            iframe, fullscreen, controls, related
+            createIframe: (src) => this.#iframes.create("youtube", src, {fullscreen}),
+            iframe,
+            fullscreen,
+            controls,
+            related,
+            autoAdvance
         });
     }
 }

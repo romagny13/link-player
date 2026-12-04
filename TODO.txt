@@ -1,3 +1,74 @@
+
+
+## 1. Ce qui est déjà différenciant
+
+Beaucoup de bibliothèques font bien un seul fournisseur (une façade YouTube légère, un lecteur HTML5 stylé, un wrapper de l'API iframe). Ce que votre code a de rare, c'est la combinaison suivante :
+
+- **Une API unifiée multi-plateformes** (YouTube, OK.ru, TikTok), avec des événements normalisés.
+- **Un mode déclaratif sans JS** : `data-link`, `data-target`, `data-region`. Un intégrateur de CMS n'écrit presque pas de code.
+- **L'adoption d'iframes existantes** : on peut améliorer une page déjà en place.
+- **Un panneau de playlist** avec saisons, redimensionnement et persistance.
+- **Des providers que peu de bibliothèques couvrent** (OK.ru, TikTok avec son protocole postMessage).
+
+Ce positionnement est « transformer des liens vidéo en expérience de lecture pilotée, sans framework ». C'est une phrase qu'on peut mettre en tête du README, et elle est plus forte que « un lecteur de plus ».
+
+## 2. Ce qui freine l'adoption (avant toute nouvelle fonctionnalité)
+
+La plupart des projets de ce type échouent sur la **première impression**, pas sur les fonctionnalités.
+
+- **Démo en ligne** : une page avec des exemples interactifs (liste de liens, playlist, plusieurs régions, thèmes clair et sombre). Sans démo, personne n'installe.
+- **README orienté résultat** : trois lignes de HTML puis le résultat, avant toute explication d'architecture.
+- **Distribution** : npm avec exports ESM et build IIFE/UMD pour balise `<script>`, plus un CDN (jsDelivr). Le fichier actuel est un unique `.es.js`.
+- **Types** : fichiers `.d.ts` (générables depuis le JSDoc). C'est ce qui donne l'IntelliSense dont vous parliez, et c'est un critère de choix pour beaucoup de développeurs.
+- **Tests automatisés** : Vitest pour les parseurs et ponts, Playwright pour les scénarios navigateur. C'est aussi ce qui permet à Claude Code de refactorer en confiance.
+- **Taille** : mesurer le poids gzip, séparer par providers (import dynamique) pour ne charger que YouTube si seul YouTube est utilisé.
+- **Corriger les bugs de ma première revue**, en particulier la boucle `list` sur playlist YouTube et le `rel=0` perdu sur les iframes adoptées. Un utilisateur qui les rencontre abandonne.
+
+## 3. Fonctionnalités qui répondent à de vraies demandes
+
+Classées par rapport valeur / effort estimé.
+
+**Forte demande, effort modéré**
+- **Façade à chargement différé** (miniature, puis iframe au clic) : performance (Core Web Vitals) et confidentialité. C'est probablement la raison n°1 pour laquelle les gens cherchent ce type de bibliothèque. Le code a déjà les miniatures et le chargement différé de la vue.
+- **Mode respect de la vie privée / consentement** : `youtube-nocookie.com` est déjà un hôte reconnu. Ajouter un mode « rien ne se charge avant consentement » répond aux besoins RGPD, très recherchés en Europe.
+- **Providers supplémentaires** : Vimeo, Dailymotion, Twitch, et pourquoi pas Bilibili, Rutube, VK. L'architecture provider est faite pour ça. Les plateformes régionales sont peu servies par les concurrents.
+- **Accessibilité** : navigation clavier complète du panneau, rôles ARIA corrects (j'avais relevé le `<a>` dans `role="button"`), respect de `prefers-reduced-motion`.
+
+**Bonne valeur, effort plus élevé**
+- **Web Component** (`<link-player>` ou `<lp-region>`) : s'intègre dans React, Vue et Svelte sans adaptateur, et rend le mode déclaratif plus propre. Des wrappers React/Vue minces peuvent suivre.
+- **SEO** : générer du JSON-LD `VideoObject` à partir des métadonnées déjà résolues. Peu de bibliothèques de lecteur le font.
+- **Playlists sans clé API** : un mode `oEmbed` ou un fichier de métadonnées généré au build (script CLI qui produit le JSON des titres et miniatures), pour ne pas exposer de clé côté client.
+- **Événements d'analytique** : `play`, `pause`, progression à 25/50/75/100 %. Les équipes marketing le demandent systématiquement.
+
+**Différenciation forte, à décider plus tard**
+- **Le layout grille** que nous avons discuté, mais seulement en deuxième temps.
+- **Picture-in-picture flottant** quand on scrolle, et lecture continue entre pages (un lecteur persistant).
+- **Chapitres et liens horodatés** (`?t=` déjà parsé) avec une liste cliquable.
+
+## 4. Ordre de travail que je recommanderais
+
+1. **Fiabiliser** : corriger les bugs, ajouter les tests (parseurs en premier : rapides à tester, haute valeur).
+2. **Empaqueter** : build ESM + IIFE, `.d.ts`, exports cohérents (`YouTubeView`, `LoopMode`… manquants).
+3. **Montrer** : site de démo + README. Cette étape conditionne tout le reste.
+4. **Façade différée + mode vie privée** : le meilleur argument de recherche.
+5. **Un ou deux providers** (Vimeo, Dailymotion) pour prouver que l'architecture est extensible.
+6. **Web Component** et wrappers.
+7. Seulement ensuite : layouts, PiP, SEO.
+
+## 5. Comment tirer parti de Claude Code ici
+
+Ce projet s'y prête bien, parce qu'il a une architecture claire et des rôles documentés :
+
+- **Écrire la suite de tests** à partir des commentaires de contrat de chaque classe, puis refactorer (extraction de `ViewSlot`, base `IframeBridge` commune) avec le filet de sécurité.
+- **Générer les `.d.ts`, la config de build, la doc d'API** à partir du JSDoc.
+- **Ajouter un provider** en suivant le gabarit existant (descripteur + vue + parseur + pont).
+- **Boucle de vérification en navigateur** avec Playwright pour les ponts postMessage, qui sont la partie la plus difficile à tester à la main.
+
+Un conseil de méthode : donnez-lui d'abord les tests et les types, puis les fonctionnalités. Les gains de qualité viennent de cet ordre.
+
+--------------------------------------------------------------------------------------
+
+
 supprimer la facade ?
 
 embedOptions
