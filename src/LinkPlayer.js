@@ -1,5 +1,5 @@
 import {resolveScope} from "./utils/dom.js";
-import {AUTOPLAY_MODES, isTouch, describe, uniqueId} from "./utils/helpers.js";
+import {AUTOPLAY_MODES, isTouch, describe, uniqueId,decodeEntities} from "./utils/helpers.js";
 import {Emitter} from "./utils/Emitter.js";
 import {isClaimed} from "./utils/ownership.js";
 import {defaultStore, MemoryStore} from "./utils/storage.js";
@@ -356,5 +356,5 @@ export class LinkPlayer {
 /** Values are read when the tooltip opens, so what the API or the definitions filled in later is used. */
 function tooltipData(info) {
     const first = info.isPlaylist ? info.videos[0] : info;
-    return {title: first?.title ?? "", thumbnail: first?.thumbnail || null};
+    return {title: decodeEntities(first?.title ?? ""), thumbnail: first?.thumbnail || null};
 }

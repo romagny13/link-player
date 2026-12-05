@@ -1,8 +1,11 @@
 import {ThumbnailService} from "../ThumbnailService.js";
+import {decodeEntities} from "../../utils/helpers.js";
 
 export function safeHttpUrl(value) {
+    const raw = String(value ?? "").trim();
+    if (!raw) return null;
     try {
-        const u = new URL(String(value).trim(), globalThis.location?.href);
+        const u = new URL(raw, globalThis.location?.href);
         return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
     } catch {
         return null;
@@ -15,7 +18,7 @@ export class ItemRenderer {
     }
 
     render(item, index, isCurrent = false) {
-        const title = item.title || `Video ${index + 1}`;
+        const title = decodeEntities(item.title) || `Video ${index + 1}`;
 
         const row = document.createElement("div");
         row.className = "lp-item";
@@ -40,7 +43,7 @@ export class ItemRenderer {
             const href = safeHttpUrl(item.channelUrl);
             const chan = document.createElement(href ? "a" : "div");
             chan.className = "lp-chan";
-            chan.textContent = item.channel;
+            chan.textContent = decodeEntities(item.channel);
             if (href) {
                 chan.href = href;
                 chan.target = "_blank";
@@ -53,14 +56,23 @@ export class ItemRenderer {
         if (item.thumbnail) {
             const thumb = document.createElement("div");
             thumb.className = "lp-thumb";
+            thumb.dataset.state = "loading";
 
             const image = document.createElement("img");
             image.alt = "";
             image.loading = "lazy";
-            this._thumbnails.resolve(item.thumbnail).then((url) => {
-                if (url) image.src = url;
-                else thumb.remove(); // broken or missing: the row falls back to the number
-            });
+
+            new Promise((resolve) => resolve(this._thumbnails.resolve(item.thumbnail)))
+                .catch(() => null)
+                .then((url) => {
+                    if (url) {
+                        image.src = url;
+                        thumb.dataset.state = "loaded";
+                    } else {
+                        image.remove();
+                        thumb.dataset.state = "error";
+                    }
+                });
 
             const tn = document.createElement("span");
             tn.className = "lp-tn";
@@ -72,7 +84,6 @@ export class ItemRenderer {
             const num = document.createElement("span");
             num.className = "lp-num";
             num.textContent = String(index + 1).padStart(2, "0");
-
             row.append(num, text);
         }
 

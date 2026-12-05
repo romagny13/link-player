@@ -2,7 +2,7 @@
 import {describe, it, expect, vi, afterEach} from "vitest";
 import {
     toInt, toNumber, toBool01, toBoolean, timeToSeconds, isEmpty, isTouch,
-    AUTOPLAY_MODES, toAutoplayMode, describe as describeEl, SOURCE_KINDS, toFormat, uniqueId
+    AUTOPLAY_MODES, toAutoplayMode, describe as describeEl, SOURCE_KINDS, toFormat, uniqueId, decodeEntities
 } from "../src/utils/helpers.js";
 import {Emitter} from "../src/utils/Emitter.js";
 import {claim, release, isClaimed} from "../src/utils/ownership.js";
@@ -120,6 +120,82 @@ describe("describe (helpers.js)", () => {
         expect(describeEl(null)).toBe("null");
         expect(describeEl(undefined)).toBe("undefined");
         expect(describeEl({})).toBe("<object>");
+    });
+});
+
+
+describe("decodeEntities", () => {
+    it.each([
+        ["MacGyver S03E01 VF | À la Recherche de l&#8217;Amour Perdu", "MacGyver S03E01 VF | À la Recherche de l’Amour Perdu"],
+        ["Secret en Allemagne de l&#8217;Est", "Secret en Allemagne de l’Est"],
+        ["l&#x2019;Est", "l’Est"],                 // hexadécimal
+        ["Tom &amp; Jerry", "Tom & Jerry"],
+        ["&quot;Hi&quot;", "\"Hi\""],
+        ["caf&eacute;", "café"],
+        ["a&nbsp;b", "a\u00a0b"],
+        ["&lt;b&gt;", "<b>"],
+        ["&#128512;", "😀"]                        // hors BMP
+    ])("décode %j", (input, expected) => {
+        expect(decodeEntities(input)).toBe(expected);
+    });
+
+    it("laisse intact un texte sans entité", () => {
+        expect(decodeEntities("Simple title")).toBe("Simple title");
+        expect(decodeEntities("Déjà décodé : l’Amour")).toBe("Déjà décodé : l’Amour");
+        expect(decodeEntities("Fish & Chips")).toBe("Fish & Chips");
+    });
+
+    it("laisse intacte une entité inconnue", () => {
+        // Pas de "&not…" : le parseur HTML décode certaines entités héritées sans point-virgule
+        // (&not -> ¬, &amp, &copy…), donc "&notanentity;" devenait "¬anentity;".
+        expect(decodeEntities("a &zzz; b")).toBe("a &zzz; b");
+    });
+
+    it.each([[null], [undefined], [""]])("renvoie '' pour %j", (value) => {
+        expect(decodeEntities(value)).toBe("");
+    });
+
+    it("convertit les non-strings", () => {
+        expect(decodeEntities(42)).toBe("42");
+    });
+
+    it("ne décode qu'une seule fois (pas de double décodage)", () => {
+        expect(decodeEntities("&amp;#8217;")).toBe("&#8217;");
+    });
+
+    it("est idempotent sur un résultat sans '&'", () => {
+        const once = decodeEntities("l&#8217;Amour");
+        expect(decodeEntities(once)).toBe(once);
+    });
+
+    describe("sécurité : jamais de balise interprétée", () => {
+        it("ne crée aucun élément et n'exécute rien", () => {
+            const before = document.body.children.length;
+            const input = "<img src=x onerror=\"window.__xss=1\">&amp;";
+
+            const out = decodeEntities(input);
+
+            expect(out).toBe("<img src=x onerror=\"window.__xss=1\">&");
+            expect(window.__xss).toBeUndefined();
+            expect(document.querySelector("img")).toBeNull();
+            expect(document.body.children.length).toBe(before);
+        });
+
+        it("ne se laisse pas fermer par </textarea>", () => {
+            const input = "</textarea><script>window.__xss=1</script>&amp;";
+
+            const out = decodeEntities(input);
+
+            expect(out).toBe("</textarea><script>window.__xss=1</script>&");
+            expect(window.__xss).toBeUndefined();
+            expect(document.querySelector("script[data-x], body > script")).toBeNull();
+        });
+
+        it("ne laisse rien dans le DOM", () => {
+            const before = document.body.innerHTML;
+            decodeEntities("l&#8217;Amour");
+            expect(document.body.innerHTML).toBe(before);
+        });
     });
 });
 

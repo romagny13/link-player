@@ -136,6 +136,14 @@ function uniqueId() {
 	}
 	return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
+/** "l&#8217;Amour" -> "l’Amour". Safe: a <textarea> never parses markup. */
+function decodeEntities(value) {
+	const s = String(value ?? "");
+	if (!s.includes("&") || typeof document === "undefined") return s;
+	const t = document.createElement("textarea");
+	t.innerHTML = s;
+	return t.value;
+}
 // src/utils/Emitter.js
 /**
 * Minimal event emitter. Handlers receive `{type, ...data}`.
@@ -4402,16 +4410,9 @@ var ThumbnailService = class {
 	constructor({ createImage = () => new Image() } = {}) {
 		this.createImage = createImage;
 	}
-	/** @returns {Promise<string|null>} The url if it loads as an image, null otherwise. Never rejects. */
 	resolve(url) {
 		if (!url) return Promise.resolve(null);
-		if (!this.#pending.has(url)) {
-			const p = this.#load(url);
-			this.#pending.set(url, p);
-			p.then((result) => {
-				if (!result) this.#pending.delete(url);
-			});
-		}
+		if (!this.#pending.has(url)) this.#pending.set(url, this.#load(url));
 		return this.#pending.get(url);
 	}
 	#load(url) {
@@ -4425,8 +4426,10 @@ var ThumbnailService = class {
 };
 // src/ui/panel/ItemRenderer.js
 function safeHttpUrl(value) {
+	const raw = String(value ?? "").trim();
+	if (!raw) return null;
 	try {
-		const u = new URL(String(value).trim(), globalThis.location?.href);
+		const u = new URL(raw, globalThis.location?.href);
 		return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
 	} catch {
 		return null;
@@ -4437,7 +4440,7 @@ var ItemRenderer = class {
 		this._thumbnails = thumbnails ?? new ThumbnailService();
 	}
 	render(item, index, isCurrent = false) {
-		const title = item.title || `Video ${index + 1}`;
+		const title = decodeEntities(item.title) || `Video ${index + 1}`;
 		const row = document.createElement("div");
 		row.className = "lp-item";
 		row.dataset.index = String(index);
@@ -4458,7 +4461,7 @@ var ItemRenderer = class {
 			const href = safeHttpUrl(item.channelUrl);
 			const chan = document.createElement(href ? "a" : "div");
 			chan.className = "lp-chan";
-			chan.textContent = item.channel;
+			chan.textContent = decodeEntities(item.channel);
 			if (href) {
 				chan.href = href;
 				chan.target = "_blank";
@@ -4470,12 +4473,18 @@ var ItemRenderer = class {
 		if (item.thumbnail) {
 			const thumb = document.createElement("div");
 			thumb.className = "lp-thumb";
+			thumb.dataset.state = "loading";
 			const image = document.createElement("img");
 			image.alt = "";
 			image.loading = "lazy";
-			this._thumbnails.resolve(item.thumbnail).then((url) => {
-				if (url) image.src = url;
-				else thumb.remove();
+			new Promise((resolve) => resolve(this._thumbnails.resolve(item.thumbnail))).catch(() => null).then((url) => {
+				if (url) {
+					image.src = url;
+					thumb.dataset.state = "loaded";
+				} else {
+					image.remove();
+					thumb.dataset.state = "error";
+				}
 			});
 			const tn = document.createElement("span");
 			tn.className = "lp-tn";
@@ -4512,6 +4521,7 @@ var PANEL_CSS = `
 :where(.lp-handle){position:absolute;top:0;bottom:0;left:-5px;z-index:2;width:10px;cursor:col-resize;touch-action:none}
 :where(.lp-handle)::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:var(--_accent);opacity:0;transition:opacity .15s}
 :where(.lp-handle:hover,.lp-handle:focus-visible,[data-lp-resizing] .lp-handle)::after{opacity:.8}
+:where(.lp-thumb[data-state=error])::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-style:solid;border-width:8px 0 8px 14px;border-color:transparent transparent transparent var(--_muted);opacity:.5}
 
 /* Header */
 :where(.lp-head){position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 8px 12px 16px;background:var(--_head);border-bottom:1px solid var(--_line);color:var(--_text-on);font-size:16px}
@@ -6168,7 +6178,7 @@ var LinkPlayer = class {
 function tooltipData(info) {
 	const first = info.isPlaylist ? info.videos[0] : info;
 	return {
-		title: first?.title ?? "",
+		title: decodeEntities(first?.title ?? ""),
 		thumbnail: first?.thumbnail || null
 	};
 }

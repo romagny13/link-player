@@ -6,15 +6,10 @@ export class ThumbnailService {
         this.createImage = createImage;
     }
 
-    /** @returns {Promise<string|null>} The url if it loads as an image, null otherwise. Never rejects. */
     resolve(url) {
         if (!url) return Promise.resolve(null);
-        if (!this.#pending.has(url)) {
-            const p = this.#load(url);
-            this.#pending.set(url, p);
-            p.then((result) => { if (!result) this.#pending.delete(url); });
-        }
-        return this.#pending.get(url);
+        if (!this.#pending.has(url)) this.#pending.set(url, this.#load(url));
+        return this.#pending.get(url); // failures are cached too: a dead URL is requested once
     }
 
     #load(url) {

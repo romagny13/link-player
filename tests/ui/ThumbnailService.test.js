@@ -1,143 +1,310 @@
-import { describe, it, expect, vi } from "vitest";
-import { ThumbnailService } from "../../src/ui/ThumbnailService.js";
+// Tests de ThumbnailService : tout est dans ce fichier (aucun helper externe, pas besoin de jsdom).
+// Adapte uniquement ce chemin d'import si besoin (ex. vers la version buildée).
+import {describe, expect, it, vi} from "vitest";
+import {ThumbnailService} from "../../src/ui/ThumbnailService.js";
 
-/** Fake Image : on déclenche onload ou onerror manuellement */
-function createFakeImageFactory({ mode = "success" } = {}) {
-    return () => {
-        const img = {
+const OK = "https://cdn.test/ok.jpg";
+const DEAD = "https://cdn.test/dead.jpg";
+
+/**
+ * Fabrique d'images factices, injectée via `createImage`.
+ *
+ * outcome(url) décide de ce qui arrive après l'assignation de `src` :
+ *   "load"   -> onload part dans un microtask
+ *   "error"  -> onerror part dans un microtask
+ *   "manual" -> rien ne part : le test appelle image.load() / image.fail() lui-même
+ */
+function makeFactory(outcome = (url) => (url.includes("dead") ? "error" : "load")) {
+    const images = [];
+
+    const createImage = vi.fn(() => {
+        const image = {
             onload: null,
             onerror: null,
-            set src(_url) {
-                // microtask pour rester async comme un vrai chargement
-                queueMicrotask(() => {
-                    if (mode === "success") img.onload?.();
-                    else img.onerror?.();
-                });
+            _src: "",
+            get src() {
+                return this._src;
             },
+            set src(value) {
+                this._src = value;
+                const result = outcome(value);
+                if (result === "load") queueMicrotask(() => this.onload?.());
+                else if (result === "error") queueMicrotask(() => this.onerror?.());
+            },
+            load() {
+                this.onload?.();
+            },
+            fail() {
+                this.onerror?.();
+            }
         };
-        return img;
-    };
+        images.push(image);
+        return image;
+    });
+
+    const requests = () => images.map((image) => image.src);
+    const requestsFor = (url) => requests().filter((u) => u === url);
+
+    return {createImage, images, requests, requestsFor};
 }
 
-describe("ThumbnailService", () => {
-    it("doit retourner null si url est vide / null / undefined", async () => {
-        const service = new ThumbnailService();
-        expect(await service.resolve(null)).toBeNull();
-        expect(await service.resolve(undefined)).toBeNull();
-        expect(await service.resolve("")).toBeNull();
+const service = (factory) => new ThumbnailService({createImage: factory.createImage});
+
+describe("ThumbnailService : résultat", () => {
+    it("renvoie l'URL quand l'image se charge", async () => {
+        const svc = service(makeFactory());
+        await expect(svc.resolve(OK)).resolves.toBe(OK);
     });
 
-    it("doit retourner l'url si l'image charge correctement", async () => {
-        const service = new ThumbnailService({
-            createImage: createFakeImageFactory({ mode: "success" }),
+    it("renvoie l'URL telle quelle, sans la modifier", async () => {
+        const url = "https://cdn.test/a b.jpg?x=1&y=2#frag";
+        const svc = service(makeFactory());
+        await expect(svc.resolve(url)).resolves.toBe(url);
+    });
+
+    it("renvoie null quand l'image est cassée", async () => {
+        const svc = service(makeFactory());
+        await expect(svc.resolve(DEAD)).resolves.toBeNull();
+    });
+
+    it("ne rejette jamais, même sur une image cassée", async () => {
+        const svc = service(makeFactory());
+        const [result] = await Promise.allSettled([svc.resolve(DEAD)]);
+        expect(result).toEqual({status: "fulfilled", value: null});
+    });
+
+    it("ne résout pas avant que l'image ait répondu", async () => {
+        const factory = makeFactory(() => "manual");
+        const svc = service(factory);
+        let settled = false;
+
+        const promise = svc.resolve(OK).then((value) => {
+            settled = true;
+            return value;
         });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(settled).toBe(false);
 
-        await expect(service.resolve("https://cdn.test/ok.jpg")).resolves.toBe(
-            "https://cdn.test/ok.jpg"
-        );
+        factory.images[0].load();
+        await expect(promise).resolves.toBe(OK);
+        expect(settled).toBe(true);
     });
 
-    it("doit retourner null si l'image échoue (onerror)", async () => {
-        const service = new ThumbnailService({
-            createImage: createFakeImageFactory({ mode: "error" }),
+    it("gère une image qui répond de façon synchrone (handlers posés avant src)", async () => {
+        const createImage = () => ({
+            set src(_value) {
+                this.onload(); // si onload n'était pas déjà assigné, ceci lèverait
+            }
         });
-
-        await expect(service.resolve("https://cdn.test/broken.jpg")).resolves.toBeNull();
+        const svc = new ThumbnailService({createImage});
+        await expect(svc.resolve(OK)).resolves.toBe(OK);
     });
 
-    it("ne doit jamais reject", async () => {
-        const service = new ThumbnailService({
-            createImage: createFakeImageFactory({ mode: "error" }),
-        });
+    it("assigne src avec l'URL demandée", async () => {
+        const factory = makeFactory();
+        await service(factory).resolve(OK);
+        expect(factory.requests()).toEqual([OK]);
+    });
+});
 
-        await expect(service.resolve("https://x.test/nope.jpg")).resolves.not.toThrow();
-        await expect(service.resolve("https://x.test/nope.jpg")).resolves.toBeNull();
+describe("ThumbnailService : entrées vides", () => {
+    it.each([[""], [null], [undefined], [0], [false]])(
+        "renvoie null sans créer d'image pour %j",
+        async (value) => {
+            const factory = makeFactory();
+            const svc = service(factory);
+
+            await expect(svc.resolve(value)).resolves.toBeNull();
+
+            expect(factory.createImage).not.toHaveBeenCalled();
+        }
+    );
+
+    it("ne met pas les entrées vides en cache : une vraie URL fonctionne ensuite", async () => {
+        const factory = makeFactory();
+        const svc = service(factory);
+
+        await svc.resolve("");
+        await expect(svc.resolve(OK)).resolves.toBe(OK);
+        expect(factory.requestsFor(OK)).toHaveLength(1);
+    });
+});
+
+describe("ThumbnailService : cache et dédoublonnage", () => {
+    it("renvoie la même promesse pour une même URL", () => {
+        const svc = service(makeFactory());
+        expect(svc.resolve(OK)).toBe(svc.resolve(OK));
     });
 
-    it("doit dédupliquer les requêtes en cours pour la même url (cache pending)", async () => {
-        let instanceCount = 0;
-        const createImage = () => {
-            instanceCount++;
-            const img = {
-                onload: null,
-                onerror: null,
-                set src(_u) {
-                    // ne résout pas tout de suite → pending actif
-                    this._src = _u;
-                },
-                /** helper test */
-                succeed() {
-                    this.onload?.();
-                },
-            };
-            return img;
-        };
+    it("ne charge qu'une fois une URL demandée plusieurs fois en parallèle", async () => {
+        const factory = makeFactory();
+        const svc = service(factory);
 
-        const service = new ThumbnailService({ createImage });
+        const results = await Promise.all(Array.from({length: 20}, () => svc.resolve(OK)));
 
-        const p1 = service.resolve("https://cdn.test/same.jpg");
-        const p2 = service.resolve("https://cdn.test/same.jpg");
-
-        // même promesse partagée
-        expect(p1).toBe(p2);
-        expect(instanceCount).toBe(1);
-
-        // on laisse le premier Image "charger"
-        // (récupérer l'instance est plus simple en capturant la dernière)
+        expect(results).toEqual(Array(20).fill(OK));
+        expect(factory.requestsFor(OK)).toHaveLength(1);
     });
 
-    it("doit recréer un chargement si le précédent a échoué (pending nettoyé)", async () => {
+    it("tous les appelants en attente reçoivent le résultat (succès)", async () => {
+        const factory = makeFactory(() => "manual");
+        const svc = service(factory);
+
+        const a = svc.resolve(OK);
+        const b = svc.resolve(OK);
+        expect(factory.createImage).toHaveBeenCalledTimes(1);
+
+        factory.images[0].load();
+
+        await expect(Promise.all([a, b])).resolves.toEqual([OK, OK]);
+    });
+
+    it("tous les appelants en attente reçoivent le résultat (échec)", async () => {
+        const factory = makeFactory(() => "manual");
+        const svc = service(factory);
+
+        const a = svc.resolve(DEAD);
+        const b = svc.resolve(DEAD);
+        factory.images[0].fail();
+
+        await expect(Promise.all([a, b])).resolves.toEqual([null, null]);
+        expect(factory.createImage).toHaveBeenCalledTimes(1);
+    });
+
+    it("met en cache un succès : pas de nouvelle image après coup", async () => {
+        const factory = makeFactory();
+        const svc = service(factory);
+
+        await svc.resolve(OK);
+        await svc.resolve(OK);
+        await svc.resolve(OK);
+
+        expect(factory.requestsFor(OK)).toHaveLength(1);
+    });
+
+    it("met en cache un ÉCHEC : une URL morte n'est demandée qu'une fois", async () => {
+        const factory = makeFactory();
+        const svc = service(factory);
+
+        await svc.resolve(DEAD);
+        await svc.resolve(DEAD);
+        await svc.resolve(DEAD);
+
+        expect(factory.requestsFor(DEAD)).toHaveLength(1);
+    });
+
+    it("l'échec est définitif pour la durée de vie du service (pas de nouvel essai)", async () => {
         let mode = "error";
-        let calls = 0;
+        const factory = makeFactory(() => mode);
+        const svc = service(factory);
 
-        const service = new ThumbnailService({
-            createImage: () => {
-                calls++;
-                const img = {
-                    onload: null,
-                    onerror: null,
-                    set src(_u) {
-                        queueMicrotask(() => {
-                            if (mode === "success") img.onload?.();
-                            else img.onerror?.();
-                        });
-                    },
-                };
-                return img;
-            },
-        });
+        await expect(svc.resolve(OK)).resolves.toBeNull();
 
-        await expect(service.resolve("https://cdn.test/retry.jpg")).resolves.toBeNull();
-        expect(calls).toBe(1);
-
-        mode = "success";
-        await expect(service.resolve("https://cdn.test/retry.jpg")).resolves.toBe(
-            "https://cdn.test/retry.jpg"
-        );
-        expect(calls).toBe(2); // nouveau load car échec précédent → entrée supprimée
+        mode = "load"; // le CDN "revient" : le service ne retente pas
+        await expect(svc.resolve(OK)).resolves.toBeNull();
+        expect(factory.requestsFor(OK)).toHaveLength(1);
     });
 
-    it("doit réutiliser le résultat en cache si le premier load a réussi", async () => {
-        let calls = 0;
-        const service = new ThumbnailService({
-            createImage: () => {
-                calls++;
-                const img = {
-                    onload: null,
-                    onerror: null,
-                    set src(_u) {
-                        queueMicrotask(() => img.onload?.());
-                    },
-                };
-                return img;
-            },
-        });
+    it("un redessin de panel simulé (N appels successifs) ne génère qu'une requête par URL", async () => {
+        const factory = makeFactory();
+        const svc = service(factory);
+        const urls = [OK, DEAD, "https://cdn.test/other.jpg"];
 
-        const url = "https://cdn.test/cached.jpg";
-        await expect(service.resolve(url)).resolves.toBe(url);
-        await expect(service.resolve(url)).resolves.toBe(url);
+        for (let render = 0; render < 5; render++) {
+            await Promise.all(urls.map((u) => svc.resolve(u)));
+        }
 
-        // 1 seul Image créé : la promesse reste dans #pending après succès
-        expect(calls).toBe(1);
+        expect(factory.createImage).toHaveBeenCalledTimes(3);
+        urls.forEach((u) => expect(factory.requestsFor(u)).toHaveLength(1));
+    });
+});
+
+describe("ThumbnailService : indépendance", () => {
+    it("une URL cassée n'affecte pas les autres", async () => {
+        const svc = service(makeFactory());
+
+        const [ok, dead, ok2] = await Promise.all([
+            svc.resolve(OK),
+            svc.resolve(DEAD),
+            svc.resolve("https://cdn.test/ok-2.jpg")
+        ]);
+
+        expect(ok).toBe(OK);
+        expect(dead).toBeNull();
+        expect(ok2).toBe("https://cdn.test/ok-2.jpg");
+    });
+
+    it("des URLs différentes créent chacune leur image", async () => {
+        const factory = makeFactory();
+        const svc = service(factory);
+
+        await svc.resolve("https://cdn.test/a.jpg");
+        await svc.resolve("https://cdn.test/b.jpg");
+
+        expect(factory.requests()).toEqual(["https://cdn.test/a.jpg", "https://cdn.test/b.jpg"]);
+    });
+
+    it("deux instances ont des caches séparés", async () => {
+        const factory = makeFactory();
+        const a = service(factory);
+        const b = service(factory);
+
+        await a.resolve(OK);
+        await b.resolve(OK);
+
+        expect(factory.requestsFor(OK)).toHaveLength(2);
+    });
+
+    it("un échec dans une instance n'est pas partagé avec une autre", async () => {
+        let mode = "error";
+        const factory = makeFactory(() => mode);
+        const a = service(factory);
+        const b = service(factory);
+
+        await expect(a.resolve(OK)).resolves.toBeNull();
+        mode = "load";
+        await expect(b.resolve(OK)).resolves.toBe(OK);
+    });
+});
+
+describe("ThumbnailService : fabrique d'image", () => {
+    it("expose createImage (injectable)", () => {
+        const createImage = () => ({});
+        expect(new ThumbnailService({createImage}).createImage).toBe(createImage);
+    });
+
+    it("par défaut, utilise le constructeur global Image", async () => {
+        const instances = [];
+        class FakeImage {
+            set src(value) {
+                this._src = value;
+                instances.push(this);
+                queueMicrotask(() => this.onload?.());
+            }
+
+            get src() {
+                return this._src;
+            }
+        }
+
+        vi.stubGlobal("Image", FakeImage);
+        try {
+            const svc = new ThumbnailService();
+            await expect(svc.resolve(OK)).resolves.toBe(OK);
+            expect(instances).toHaveLength(1);
+            expect(instances[0].src).toBe(OK);
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it("crée une image par URL distincte via la fabrique injectée", async () => {
+        const factory = makeFactory();
+        const svc = service(factory);
+
+        await Promise.all([svc.resolve(OK), svc.resolve(DEAD), svc.resolve(OK)]);
+
+        expect(factory.createImage).toHaveBeenCalledTimes(2);
     });
 });

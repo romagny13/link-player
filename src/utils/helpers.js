@@ -102,3 +102,13 @@ export function uniqueId() {
     }
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
+
+// src/utils/helpers.js
+/** "l&#8217;Amour" -> "l’Amour". Safe: a <textarea> never parses markup. */
+export function decodeEntities(value) {
+    const s = String(value ?? "");
+    if (!s.includes("&") || typeof document === "undefined") return s;
+    const t = document.createElement("textarea");
+    t.innerHTML = s;
+    return t.value;
+}
