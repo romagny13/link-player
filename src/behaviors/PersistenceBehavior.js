@@ -13,10 +13,18 @@ export class PersistenceBehavior {
 
     attach(region) {
         if (!this.#enabled) return;
-        this.#offs.set(region, region.afterNavigate(({info, index, reason}) => {
+        const offHook = region.afterNavigate(({ info, index, reason }) => {
             if (NOT_SAVED.has(reason) || !info) return;
-            this.#store.set(this.#key(region), {key: info.key, index});
-        }));
+            this.#store.set(this.#key(region), {
+                key: info.key,
+                index
+            });
+        });
+        const offError = region.on("error", () => this.#store.remove(this.#key(region)));
+        this.#offs.set(region, () => {
+            offHook();
+            offError();
+        });
     }
 
     dispose(region) {
@@ -35,7 +43,13 @@ export class PersistenceBehavior {
     /** @returns {boolean} true when the saved state was restored. */
     restore(region) {
         const saved = this.read(region);
-        return saved ? region.restore(saved.key, {index: saved.index}) : false;
+        if (!saved) return false;
+        let ok = false;
+        try {
+            ok = region.restore(saved.key, { index: saved.index });
+        } catch {}
+        if (!ok) this.#store.remove(this.#key(region));
+        return ok;
     }
 
     #key(region) {
