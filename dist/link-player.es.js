@@ -1086,6 +1086,7 @@ var Region = class {
 				autoplay,
 				index
 			});
+			if (!view.root) throw new RangeError(`Nothing to show at index ${index} for '${info.key}'`);
 			this.#adapter.place(view);
 		} catch (error) {
 			this.#unsubscribe();
@@ -6166,7 +6167,7 @@ var LinkPlayer = class {
 		this.#catalog.bind(name, host).adopt(frame, provider.getInfoFromFrame(frame));
 	}
 	#init(region) {
-		if (this.#persistence.restore(region)) return;
+		if (this.#persistence.restore(region) && region.view) return;
 		const first = region.infos.find((info) => info.showOnInit);
 		if (first && !region.isCurrent(first.key)) region.navigate(first.key, {
 			autoplay: first.autoplay === AUTOPLAY_MODES.INIT,

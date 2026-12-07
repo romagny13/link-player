@@ -588,7 +588,8 @@ export class Region {
         this.#clock = NO_CLOCK;
         this.#unsubscribe = view.subscribe((event) => this.#onViewEvent(view, event));
         try {
-            view.load(info, {autoplay, index});
+            view.load(info, { autoplay, index });
+            if (!view.root) throw new RangeError(`Nothing to show at index ${index} for '${info.key}'`);
             this.#adapter.place(view);
         } catch (error) { // the previous view stays as it was
             this.#unsubscribe();
