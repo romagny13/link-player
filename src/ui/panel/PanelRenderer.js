@@ -76,7 +76,8 @@ export const PANEL_CSS = `
 :where(.lp-group-head[aria-expanded=false])::after{transform:translateY(1px) rotate(-45deg)}
 :where(.lp-group[data-collapsed] .lp-group-items){display:none}
 
-:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
+/* ── Toggle button (same style as .lp-fullscreen-button) ── */
+:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;line-height:1;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
 :where(.lp-toggle[data-pos=top-right]){top:8px;right:60px}
 :where(.lp-toggle[data-pos=bottom-left]){left:140px;bottom:20px}
 /* open panel: the right-anchored toggle moves to the left of the panel */
@@ -96,20 +97,19 @@ export const PANEL_CSS = `
   :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=bottom-left]){left:calc(anchor(left,0px) + 140px);bottom:calc(anchor(bottom,0px) + 20px)}
 }
 
-/* ── Protection against page styles ──
-   The rules above use :where() (specificity 0): the page can restyle everything, and layout / position
-   stay easy to override. The few elements that a page reset usually hits (button, a, :focus-visible)
-   are restored below at a higher specificity, hover and active states included. */
+/* ── Protection against page styles ── */
 .lp-host .lp-panel button.lp-close{padding:0;border:0;border-radius:50%;background:transparent;color:var(--_text-on);font:inherit;font-size:0;line-height:1;box-shadow:none;transform:none;transition:background-color .15s}
 .lp-host .lp-panel button.lp-close:hover{background:var(--_hover)}
 .lp-host .lp-panel button.lp-group-head{padding:12px 16px;border:0;border-bottom:1px solid var(--_line);border-radius:0;background:transparent;color:var(--_text-on);font:inherit;font-size:14px;font-weight:700;line-height:normal;box-shadow:none;transform:none;transition:none}
 .lp-host .lp-panel button.lp-group-head:hover{background:var(--_hover)}
-.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
 .lp-host .lp-panel a.lp-chan{color:var(--_muted);text-decoration:none}
 .lp-host .lp-panel a.lp-chan:hover{color:var(--_text-on);text-decoration:underline}
 .lp-host .lp-panel :is(.lp-item,.lp-group-head,.lp-close):focus-visible{outline:2px solid var(--_accent);outline-offset:-2px}
 .lp-host .lp-panel .lp-handle:focus-visible{outline:none}
-.lp-host.lp-host .lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
+
+/* Toggle: protection (identical to the fullscreen button) */
+.lp-toggle.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
+.lp-toggle.lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
 `;
 
 export function ensureRelative(el) {

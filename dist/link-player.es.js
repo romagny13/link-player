@@ -1785,13 +1785,18 @@ var PersistenceBehavior = class {
 	}
 	attach(region) {
 		if (!this.#enabled) return;
-		this.#offs.set(region, region.afterNavigate(({ info, index, reason }) => {
+		const offHook = region.afterNavigate(({ info, index, reason }) => {
 			if (NOT_SAVED.has(reason) || !info) return;
 			this.#store.set(this.#key(region), {
 				key: info.key,
 				index
 			});
-		}));
+		});
+		const offError = region.on("error", () => this.#store.remove(this.#key(region)));
+		this.#offs.set(region, () => {
+			offHook();
+			offError();
+		});
 	}
 	dispose(region) {
 		this.#offs.get(region)?.();
@@ -1810,7 +1815,13 @@ var PersistenceBehavior = class {
 	/** @returns {boolean} true when the saved state was restored. */
 	restore(region) {
 		const saved = this.read(region);
-		return saved ? region.restore(saved.key, { index: saved.index }) : false;
+		if (!saved) return false;
+		let ok = false;
+		try {
+			ok = region.restore(saved.key, { index: saved.index });
+		} catch {}
+		if (!ok) this.#store.remove(this.#key(region));
+		return ok;
 	}
 	#key(region) {
 		return `state:${region.name}`;
@@ -1824,7 +1835,8 @@ var CSS$1 = `
 :where([data-lp-fullscreen] iframe){width:100%;height:100%;aspect-ratio:auto}
 [data-lp-fullscreen=css]{position:fixed!important;inset:0;z-index:2147483647;margin:0}
 
-:where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);cursor:pointer;opacity:0;transition:opacity .15s}
+/* ── Fullscreen button (same style as .lp-toggle) ── */
+:where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;line-height:1;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
 :where(.lp-fullscreen-button[data-position=bottom-right]){bottom:12px}
 :where(.lp-fullscreen-button[data-position=bottom-left]){left:12px;bottom:12px}
 :where(.lp-fullscreen-button[data-position=top-right]){top:12px}
@@ -1838,9 +1850,9 @@ var CSS$1 = `
 :where(:hover) > .lp-fullscreen-button,.lp-fullscreen-button:focus-visible,:where([data-lp-fullscreen]) > .lp-fullscreen-button:focus-visible{opacity:1}
 @media(hover:none){:where(.lp-fullscreen-button){opacity:1}}
 
-/* Protection against page styles (button reset, :focus-visible), as for the toggle */
-.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font:inherit;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
-.lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#f7931e);outline-offset:2px}
+/* Protection against page styles (identical to the toggle) */
+.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
+.lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
 `;
 var ICON_ENTER = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\"/></svg>";
 var ICON_EXIT = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5\"/></svg>";
@@ -4563,7 +4575,8 @@ var PANEL_CSS = `
 :where(.lp-group-head[aria-expanded=false])::after{transform:translateY(1px) rotate(-45deg)}
 :where(.lp-group[data-collapsed] .lp-group-items){display:none}
 
-:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
+/* ── Toggle button (same style as .lp-fullscreen-button) ── */
+:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;line-height:1;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
 :where(.lp-toggle[data-pos=top-right]){top:8px;right:60px}
 :where(.lp-toggle[data-pos=bottom-left]){left:140px;bottom:20px}
 /* open panel: the right-anchored toggle moves to the left of the panel */
@@ -4583,20 +4596,19 @@ var PANEL_CSS = `
   :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=bottom-left]){left:calc(anchor(left,0px) + 140px);bottom:calc(anchor(bottom,0px) + 20px)}
 }
 
-/* ── Protection against page styles ──
-   The rules above use :where() (specificity 0): the page can restyle everything, and layout / position
-   stay easy to override. The few elements that a page reset usually hits (button, a, :focus-visible)
-   are restored below at a higher specificity, hover and active states included. */
+/* ── Protection against page styles ── */
 .lp-host .lp-panel button.lp-close{padding:0;border:0;border-radius:50%;background:transparent;color:var(--_text-on);font:inherit;font-size:0;line-height:1;box-shadow:none;transform:none;transition:background-color .15s}
 .lp-host .lp-panel button.lp-close:hover{background:var(--_hover)}
 .lp-host .lp-panel button.lp-group-head{padding:12px 16px;border:0;border-bottom:1px solid var(--_line);border-radius:0;background:transparent;color:var(--_text-on);font:inherit;font-size:14px;font-weight:700;line-height:normal;box-shadow:none;transform:none;transition:none}
 .lp-host .lp-panel button.lp-group-head:hover{background:var(--_hover)}
-.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
 .lp-host .lp-panel a.lp-chan{color:var(--_muted);text-decoration:none}
 .lp-host .lp-panel a.lp-chan:hover{color:var(--_text-on);text-decoration:underline}
 .lp-host .lp-panel :is(.lp-item,.lp-group-head,.lp-close):focus-visible{outline:2px solid var(--_accent);outline-offset:-2px}
 .lp-host .lp-panel .lp-handle:focus-visible{outline:none}
-.lp-host.lp-host .lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
+
+/* Toggle: protection (identical to the fullscreen button) */
+.lp-toggle.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
+.lp-toggle.lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
 `;
 function ensureRelative(el) {
 	if (getComputedStyle(el).position === "static") el.style.position = "relative";

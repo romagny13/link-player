@@ -8,7 +8,8 @@ const CSS = `
 :where([data-lp-fullscreen] iframe){width:100%;height:100%;aspect-ratio:auto}
 [data-lp-fullscreen=css]{position:fixed!important;inset:0;z-index:2147483647;margin:0}
 
-:where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);cursor:pointer;opacity:0;transition:opacity .15s}
+/* ── Fullscreen button (same style as .lp-toggle) ── */
+:where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;line-height:1;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
 :where(.lp-fullscreen-button[data-position=bottom-right]){bottom:12px}
 :where(.lp-fullscreen-button[data-position=bottom-left]){left:12px;bottom:12px}
 :where(.lp-fullscreen-button[data-position=top-right]){top:12px}
@@ -22,9 +23,9 @@ const CSS = `
 :where(:hover) > .lp-fullscreen-button,.lp-fullscreen-button:focus-visible,:where([data-lp-fullscreen]) > .lp-fullscreen-button:focus-visible{opacity:1}
 @media(hover:none){:where(.lp-fullscreen-button){opacity:1}}
 
-/* Protection against page styles (button reset, :focus-visible), as for the toggle */
-.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font:inherit;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
-.lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#f7931e);outline-offset:2px}
+/* Protection against page styles (identical to the toggle) */
+.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
+.lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
 `;
 
 const ICON_ENTER = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
