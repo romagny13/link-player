@@ -1,5 +1,5 @@
 import {resolveScope} from "./utils/dom.js";
-import {AUTOPLAY_MODES, isTouch, describe, uniqueId,decodeEntities} from "./utils/helpers.js";
+import {AUTOPLAY_MODES, isTouch, describe, uniqueId} from "./utils/helpers.js";
 import {Emitter} from "./utils/Emitter.js";
 import {isClaimed} from "./utils/ownership.js";
 import {defaultStore, MemoryStore} from "./utils/storage.js";
@@ -11,12 +11,13 @@ import {Region} from "./core/Region.js";
 import {ViewFactory} from "./views/ViewFactory.js";
 import {MetaService} from "./meta/MetaService.js";
 import {SingleActiveAdapter} from "./views/adapters/SingleActiveAdapter.js";
+import {StateService} from "./state/StateService.js";
+import {restoreSavedStep, showOnInitStep} from "./state/steps.js";
 import {FormatBehavior} from "./behaviors/FormatBehavior.js";
 import {MuteBehavior} from "./behaviors/MuteBehavior.js";
 import {PanelBehavior} from "./behaviors/PanelBehavior.js";
 import {MetaBehavior} from "./behaviors/MetaBehavior.js";
 import {ActiveLinkBehavior} from "./behaviors/ActiveLinkBehavior.js";
-import {PersistenceBehavior} from "./behaviors/PersistenceBehavior.js";
 import {FullscreenBehavior} from "./behaviors/FullscreenBehavior.js";
 import {ProviderRegistry} from "./providers/ProviderRegistry.js";
 import {YouTubeProvider} from "./providers/youtube/YouTubeProvider.js";
@@ -56,8 +57,8 @@ export class LinkPlayer {
     #binder = new CommandBinder();
     #registry;
     #store;
+    #state;
     #widthStore;
-    #persistence;
     #meta;
     #views;
     #tooltip;
@@ -78,7 +79,6 @@ export class LinkPlayer {
                     tooltip = true,
                     currentBehavior = "toggle",
                     boundaryBehavior = "stop",
-                    endBehavior = "items",
                     fullscreen = "native",
                     controls = true,
                     related = true,
@@ -94,6 +94,7 @@ export class LinkPlayer {
                     okruEmbedBaseUrl = null,
                     tiktokEmbedOptions = {},
                     store = null,
+                    stateService = null,
                     registry = null,
                     regionHost = null,
                     defaultTarget = null,
@@ -119,7 +120,12 @@ export class LinkPlayer {
 
         this.#widthStore = defaultStore();
         this.#store = store ?? (useStorage ? defaultStore() : new MemoryStore());
-        this.#persistence = new PersistenceBehavior({store: this.#store, enabled: useStorage});
+        this.#state = stateService ?? new StateService({
+            store: this.#store, enabled: useStorage, steps: [
+                restoreSavedStep,
+                showOnInitStep
+            ]
+        });
         this.#registry = registry ?? new ProviderRegistry([
             new YouTubeProvider(),
             new OkruProvider({embedBaseUrl: okruEmbedBaseUrl}),
@@ -144,7 +150,6 @@ export class LinkPlayer {
         this.#regionOptions = {
             currentBehavior,
             boundaryBehavior,
-            endBehavior,
             fullscreen: toFullscreenMode(fullscreen, "native"),
             controls,
             related,
@@ -244,6 +249,7 @@ export class LinkPlayer {
         for (const detach of this.#detachers) detach();
         this.#detachers.clear();
         this.#binder.dispose();
+        for (const region of this.#catalog.regions) this.#state.untrack(region);
         this.#catalog.dispose();
         this.#tooltip?.dispose();
         this.#events.clear();
@@ -267,8 +273,7 @@ export class LinkPlayer {
             .use(new PanelBehavior({
                 panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails),
                 store: this.#widthStore
-            }))
-            .use(this.#persistence); // one instance, shared: it keeps one subscription per region
+            }));
 
         if (this.#activeClass)
             region.use(new ActiveLinkBehavior({
@@ -276,6 +281,8 @@ export class LinkPlayer {
                 activeClass: this.#activeClass,
                 whenPlaying: this.#activeWhenPlaying
             }));
+
+        this.#state.track(region);
         region.on("*", (event) => this.#events.emit(event.type, event));
         return region;
     }
@@ -346,15 +353,12 @@ export class LinkPlayer {
     }
 
     #init(region) {
-        if (this.#persistence.restore(region) && region.view) return;
-        const first = region.infos.find((info) => info.showOnInit);
-        if (first && !region.isCurrent(first.key))
-            region.navigate(first.key, {autoplay: first.autoplay === AUTOPLAY_MODES.INIT, index: first.index});
+        this.#state.initialize(region);
     }
 }
 
 /** Values are read when the tooltip opens, so what the API or the definitions filled in later is used. */
 function tooltipData(info) {
     const first = info.isPlaylist ? info.videos[0] : info;
-    return {title: decodeEntities(first?.title ?? ""), thumbnail: first?.thumbnail || null};
+    return {title: first?.title ?? "", thumbnail: first?.thumbnail || null};
 }

@@ -24,7 +24,6 @@ export class OkruView extends MediaView {
     #index = 0;
     #started = false;
     #controls;
-    #autoAdvance;
 
     /**
      * @param {OkruEmbedSrcBuilder} options.urlBuilder
@@ -33,23 +32,15 @@ export class OkruView extends MediaView {
      * @param {boolean} fullscreen
      * @param {boolean} controls
      */
-    constructor({
-                    urlBuilder,
-                    createIframe = null,
-                    iframe = null,
-                    fullscreen = true,
-                    controls = true,
-                    autoAdvance = true
-                }) {
+    constructor({urlBuilder, createIframe = null, iframe = null, fullscreen = true, controls = true}) {
         super();
         this.#urlBuilder = urlBuilder;
         this.#createIframe = createIframe;
         this.#controls = controls;
-        this.#autoAdvance = autoAdvance;
         if (iframe) {
             const reloaded = !fullscreen && restrictIframeFullscreen(iframe);
             if (reloaded) iframe.src = iframe.src;
-            this.#attach(iframe, false, {loaded: !reloaded});
+            this.#attach(iframe, false, { loaded: !reloaded });
         }
     }
 
@@ -104,17 +95,9 @@ export class OkruView extends MediaView {
         });
     }
 
-    mute() {
-        this.#bridge?.command("mute");
-    }
-
-    unmute() {
-        this.#bridge?.command("unmute");
-    }
-
-    setVolume(volume) {
-        this.#bridge?.command("volume", volume);
-    }
+    mute()   { this.#bridge?.command("mute"); }
+    unmute() { this.#bridge?.command("unmute"); }
+    setVolume(volume) { this.#bridge?.command("volume", volume); }
 
     command(name, args = null) {
         if (!this.#bridge) return false;
@@ -152,13 +135,13 @@ export class OkruView extends MediaView {
         if (this.#items.length > 1) this.emit({type: "itemChange", index});
     }
 
-    #attach(iframe, owned, {loaded = false} = {}) {
+    #attach(iframe, owned, { loaded = false } = {}) {
         if (!this.#controls) {
             injectStyles(CONTROLS_STYLE_ID, CONTROLS_CSS);
             iframe.setAttribute("data-lp-controls", "off");
         }
         this.setRoot(iframe, owned);
-        this.#bridge = new OkruIframeBridge(iframe, {loaded});
+        this.#bridge = new OkruIframeBridge(iframe, { loaded });
         this.#bridge.subscribe((e) => this.#onBridgeEvent(e), {
             types: [OkruBridgeEvent.VideoPlay, OkruBridgeEvent.VideoPause, OkruBridgeEvent.VideoEnded,
                 OkruBridgeEvent.MuteChange, OkruBridgeEvent.VolumeChange,
@@ -179,14 +162,13 @@ export class OkruView extends MediaView {
             case OkruBridgeEvent.VideoEnded:
                 this.#started = false;
                 this.emit({type: "state", state: "ended", index: this.#index});
-                // end behavior
-                if (this.#autoAdvance && this.#index + 1 < this.#items.length) this.next();
+                if (this.#index + 1 < this.#items.length) this.next();
                 return;
             case OkruBridgeEvent.VolumeChange:
             case OkruBridgeEvent.MuteChange:
-                return this.emit({type: "sound", muted: e.muted, volume: e.volume});
+                return this.emit({ type: "sound", muted: e.muted, volume: e.volume });
             case OkruBridgeEvent.TimeUpdate:
-                return this.emit({type: "time", time: e.time, duration: e.duration});
+                return this.emit({ type: "time", time: e.time, duration: e.duration });
             case OkruBridgeEvent.Error:
                 return this.emit({type: "error", error: new Error(e.message ?? "Ok.ru player error")});
         }

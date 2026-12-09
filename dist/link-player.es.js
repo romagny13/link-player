@@ -82,7 +82,7 @@ function toAutoplayMode(value) {
 	if (v === "click") return AUTOPLAY_MODES.CLICK;
 	return AUTOPLAY_MODES.NONE;
 }
-function describe(el) {
+function describe$1(el) {
 	if (!el) return String(el);
 	return `<${el.localName ?? el.tagName?.toLowerCase() ?? typeof el}${el.id ? `#${el.id}` : ""}>`;
 }
@@ -136,13 +136,17 @@ function uniqueId() {
 	}
 	return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
-/** "l&#8217;Amour" -> "l’Amour". Safe: a <textarea> never parses markup. */
-function decodeEntities(value) {
-	const s = String(value ?? "");
-	if (!s.includes("&") || typeof document === "undefined") return s;
-	const t = document.createElement("textarea");
-	t.innerHTML = s;
-	return t.value;
+var END_BEHAVIORS = Object.freeze({
+	STOP: "stop",
+	ITEMS: "items",
+	INFOS: "infos"
+});
+var END_VALID = new Set(Object.values(END_BEHAVIORS));
+function toEndBehavior(value, fallback = void 0) {
+	if (value === void 0 || value === null || value === "") return fallback;
+	const v = String(value).trim().toLowerCase();
+	if (END_VALID.has(v)) return v;
+	throw new TypeError(`Invalid endBehavior '${value}': expected "stop", "items" or "infos".`);
 }
 // src/utils/Emitter.js
 /**
@@ -585,12 +589,6 @@ var NO_CLOCK = Object.freeze({
 	time: null,
 	duration: null
 });
-var END_BEHAVIORS = Object.freeze([
-	"items",
-	"infos",
-	"off"
-]);
-var END_CHECK_MS = 600;
 /**
 * ROLE: a named place of the page that shows ONE info at a time (single active region).
 * It owns: the infos (by key), the journal, the active view, the hooks and the behaviors.
@@ -619,7 +617,7 @@ var Region = class {
 	#journal = new NavigationJournal();
 	#events = new Emitter();
 	#hooks = /* @__PURE__ */ new Set();
-	#behaviors = [];
+	#behaviors = /* @__PURE__ */ new Map();
 	#element = null;
 	#view = null;
 	#viewInfo = null;
@@ -633,9 +631,9 @@ var Region = class {
 	#controls;
 	#related;
 	#panel;
-	#endBehavior;
-	#endTimer = null;
 	#clock = NO_CLOCK;
+	#end;
+	#endVetoes = /* @__PURE__ */ new Set();
 	/**
 	* @param {object} options
 	* @param {ContentAdapter} options.adapter  How views are laid out in the element.
@@ -647,13 +645,12 @@ var Region = class {
 	constructor({ name, adapter, views, currentBehavior = "toggle", boundaryBehavior = "stop", endBehavior = "items", fullscreen = "native", controls = true, related = true, panel = true }) {
 		if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause") throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
 		if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop") throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
-		if (endBehavior !== "items" && endBehavior !== "infos" && endBehavior !== "off") throw new TypeError(`Invalid endBehavior '${endBehavior}': expected "items", "infos" or "off".`);
 		this.#name = name;
 		this.#adapter = adapter;
 		this.#views = views;
 		this.#currentBehavior = currentBehavior;
 		this.#boundary = boundaryBehavior;
-		this.#endBehavior = endBehavior;
+		this.#end = toEndBehavior(endBehavior, "items");
 		this.#fullscreen = toFullscreenMode(fullscreen, "native");
 		this.#controls = controls !== false;
 		this.#related = related !== false;
@@ -699,13 +696,27 @@ var Region = class {
 	get volume() {
 		return this.#sound.volume;
 	}
-	/**
-	* "native" | "host" | "off" for the current view.
-	* - generated iframe: data-fullscreen of the region element, else the `fullscreen` option.
-	* - adopted iframe:   data-fullscreen of the region element, else "native" (the iframe is left untouched).
-	*/
+	get endBehavior() {
+		try {
+			return toEndBehavior(this.#element?.dataset?.end, this.#end);
+		} catch {
+			return this.#end;
+		}
+	}
+	setEndBehavior(mode) {
+		this.#end = toEndBehavior(mode, this.#end);
+	}
+	vetoEnd(fn) {
+		this.#endVetoes.add(fn);
+		return () => this.#endVetoes.delete(fn);
+	}
+	/** "native" | "host" | "off": the data-fullscreen of the region element wins over the option. */
 	get fullscreenMode() {
-		return this.#modeFor(this.#view ? !this.#view.owned : false);
+		try {
+			return toFullscreenMode(this.#element?.dataset?.fullscreen, this.#fullscreen);
+		} catch {
+			return this.#fullscreen;
+		}
 	}
 	/** The data-controls of the region element wins over the option. */
 	get controlsEnabled() {
@@ -721,10 +732,6 @@ var Region = class {
 	get panelEnabled() {
 		const v = this.#element?.dataset?.panel;
 		return v === void 0 ? this.#panel : toBoolean(v);
-	}
-	get endBehavior() {
-		const v = this.#element?.dataset?.endBehavior;
-		return END_BEHAVIORS.includes(v) ? v : this.#endBehavior;
 	}
 	get time() {
 		return this.#clock.time;
@@ -761,6 +768,15 @@ var Region = class {
 	isCurrent(key) {
 		const info = this.#infos.get(key);
 		return Boolean(info) && this.current === info;
+	}
+	get behaviors() {
+		return Object.freeze([...this.#behaviors.values()]);
+	}
+	hasBehavior(name) {
+		return this.#behaviors.has(name);
+	}
+	getBehavior(name) {
+		return this.#behaviors.get(name) ?? null;
 	}
 	/** The current state as a hook context, or null when nothing was navigated to yet. */
 	context(reason = "immediate") {
@@ -799,13 +815,37 @@ var Region = class {
 		}
 		return () => this.#hooks.delete(hook);
 	}
-	/** A behavior is `{ attach(region), dispose?(region) }`: it lives as long as the region and only uses the public API. */
 	use(behavior) {
-		this.#behaviors.push(behavior);
-		behavior.attach(this);
+		const name = behavior?.name;
+		if (typeof name !== "string" || !name.trim()) throw new TypeError(`Region '${this.#name}': a behavior needs a non-empty string "name" (got ${describe(behavior)}).`);
+		if (typeof behavior.attach !== "function") throw new TypeError(`Region '${this.#name}': behavior '${name}' must implement attach(region).`);
+		const previous = this.#behaviors.get(name);
+		if (previous === behavior) return this;
+		if (previous) this.#disposeBehavior(previous);
+		this.#behaviors.set(name, behavior);
+		try {
+			behavior.attach(this);
+		} catch (error) {
+			this.#behaviors.delete(name);
+			this.#disposeBehavior(behavior);
+			throw error;
+		}
 		return this;
 	}
-	/** Something outside changed what the hooks show (metadata arrived, a trigger was added...). */
+	removeBehavior(name) {
+		const behavior = this.#behaviors.get(name);
+		if (!behavior) return false;
+		this.#behaviors.delete(name);
+		this.#disposeBehavior(behavior);
+		return true;
+	}
+	#disposeBehavior(behavior) {
+		try {
+			behavior.dispose?.(this);
+		} catch (error) {
+			console.warn(`[Region ${this.#name}] behavior '${behavior.name}' failed to dispose`, error);
+		}
+	}
 	notify(reason = "immediate") {
 		this.#changed(reason);
 	}
@@ -846,8 +886,7 @@ var Region = class {
 	adopt(iframe, info, { index = 0, params } = {}) {
 		if (!this.#element || iframe.parentElement !== this.#element) throw new Error(`Region '${this.#name}': an adopted iframe must be a child of the region element`);
 		const held = this.add(info);
-		const view = this.#views.adopt(iframe, held, this.#viewOptions(true));
-		view.attachInfo(held);
+		const view = this.#views.adopt(iframe, held, this.#viewOptions());
 		this.#dropView();
 		this.#journal.push({
 			info: held,
@@ -860,7 +899,6 @@ var Region = class {
 		this.#unsubscribe = view.subscribe((event) => this.#onViewEvent(view, event));
 		this.#adapter.adopt(view);
 		claim(iframe, this);
-		iframe.setAttribute("data-lp-adopted", "");
 		this.#changed("adopt");
 	}
 	/** Always moves the state, even toward the current info (what a click on the current one does is activate()). */
@@ -998,27 +1036,19 @@ var Region = class {
 		return this.#view?.command(name, args) ?? false;
 	}
 	dispose() {
-		clearTimeout(this.#endTimer);
 		this.detach();
 		for (const behavior of this.#behaviors) behavior.dispose?.(this);
 		this.#behaviors.length = 0;
 		this.#hooks.clear();
 		this.#events.clear();
 	}
-	#viewOptions(adopted = false) {
+	#viewOptions() {
 		return {
-			fullscreen: this.#modeFor(adopted) === FULLSCREEN_MODES.NATIVE,
+			fullscreen: this.fullscreenMode === "native",
 			controls: this.controlsEnabled,
 			related: this.relatedEnabled,
-			autoAdvance: this.endBehavior !== "off"
+			advance: () => this.endBehavior !== "stop"
 		};
-	}
-	#modeFor(adopted) {
-		try {
-			const explicit = toFullscreenMode(this.#element?.dataset?.fullscreen, void 0);
-			if (explicit) return explicit;
-		} catch {}
-		return adopted ? FULLSCREEN_MODES.NATIVE : this.#fullscreen;
 	}
 	#need(key) {
 		const info = this.#infos.get(key);
@@ -1086,7 +1116,6 @@ var Region = class {
 				autoplay,
 				index
 			});
-			if (!view.root) throw new RangeError(`Nothing to show at index ${index} for '${info.key}'`);
 			this.#adapter.place(view);
 		} catch (error) {
 			this.#unsubscribe();
@@ -1105,7 +1134,6 @@ var Region = class {
 		try {
 			off?.();
 			if (view.root) release(view.root, this);
-			if (view.root && !view.owned) view.root.removeAttribute("data-lp-adopted");
 			view.dispose();
 		} catch (error) {
 			console.warn(`[Region ${this.#name}] a view failed to dispose`, error);
@@ -1113,7 +1141,6 @@ var Region = class {
 	}
 	/** No view anymore: its root is removed (when we created it). The fields are cleared FIRST. */
 	#dropView() {
-		clearTimeout(this.#endTimer);
 		const view = this.#view;
 		const unsubscribe = this.#unsubscribe;
 		this.#view = null;
@@ -1143,7 +1170,7 @@ var Region = class {
 				state: event.state,
 				index: event.index ?? this.currentIndex
 			});
-			if (event.state === "ended") this.#onEnded(event.index ?? this.#observed);
+			if (event.state === "ended") this.#afterEnded(view);
 		} else if (event.type === "sound") {
 			this.#sound = {
 				muted: event.muted ?? this.#sound.muted,
@@ -1164,20 +1191,13 @@ var Region = class {
 			});
 		} else if (event.type === "error") this.report(event.error);
 	}
-	#onEnded(at) {
+	#afterEnded(view) {
 		if (this.endBehavior !== "infos") return;
-		clearTimeout(this.#endTimer);
-		const info = this.current;
-		if (!info) return;
-		if (!info.isPlaylist) return void this.nextInfo();
-		const count = this.itemCount;
-		if (count !== null) {
-			if (at >= count - 1) this.nextInfo();
-			return;
-		}
-		this.#endTimer = setTimeout(() => {
-			if (this.current === info && this.#observed === at) this.nextInfo();
-		}, END_CHECK_MS);
+		if ([...this.#endVetoes].some((veto) => veto(this))) return;
+		if (this.current?.isPlaylist && this.canGoNextItem) return;
+		queueMicrotask(() => {
+			if (view === this.#view && this.#playerState === "ended") this.nextInfo();
+		});
 	}
 	#assumeState(state) {
 		if (this.#playerState === state) return;
@@ -1209,6 +1229,7 @@ var Region = class {
 	}
 };
 // src/views/ViewFactory.js
+var ALWAYS = () => true;
 /**
 * ROLE: Info -> view. It picks the provider of the info and asks it for a view (a new iframe),
 * or for a view that adopts an iframe already in the page.
@@ -1218,21 +1239,20 @@ var ViewFactory = class {
 	constructor(registry) {
 		this.#registry = registry;
 	}
-	create(info, { fullscreen = true, controls = true, related = true, autoAdvance = true } = {}) {
+	create(info, { fullscreen = true, controls = true, related = true, advance = ALWAYS } = {}) {
 		return this.#registry.get(info.provider).createView({
 			fullscreen,
 			controls,
 			related,
-			autoAdvance
+			advance
 		});
 	}
-	adopt(iframe, info, { fullscreen = true, controls = true, related = true, autoAdvance = true } = {}) {
+	adopt(iframe, info, { fullscreen = true, controls = true, related = true } = {}) {
 		return this.#registry.get(info.provider).createView({
 			iframe,
 			fullscreen,
 			controls,
-			related,
-			autoAdvance
+			related
 		});
 	}
 };
@@ -1604,10 +1624,185 @@ var SingleActiveAdapter = class extends ContentAdapter {
 		if (this.#element) this.#element.hidden = !visible;
 	}
 };
+// src/state/steps.js
+/** Retrieves the target of a saved state: first by key, then by videoId (more reliable than an index). */
+function locate(region, { key, videoId, index }) {
+	const info = region.get(key);
+	if (info) {
+		if (!info.isPlaylist) return { key: info.key };
+		const byId = videoId ? info.videos.findIndex((v) => v.videoId === videoId) : -1;
+		return {
+			key: info.key,
+			index: byId >= 0 ? byId : index
+		};
+	}
+	if (!videoId) return null;
+	for (const candidate of region.infos) {
+		if (!candidate.isPlaylist) {
+			if (candidate.videoId === videoId) return { key: candidate.key };
+			continue;
+		}
+		const i = candidate.videos.findIndex((v) => v.videoId === videoId);
+		if (i >= 0) return {
+			key: candidate.key,
+			index: i
+		};
+	}
+	return null;
+}
+var restoreSavedStep = ({ saved, region }) => {
+	const target = saved && locate(region, saved);
+	return target ? {
+		mode: "restore",
+		reason: "saved",
+		...target
+	} : null;
+};
+var showOnInitStep = ({ region }) => {
+	const info = region.infos.find((i) => i.showOnInit);
+	return info ? {
+		mode: "navigate",
+		reason: "showOnInit",
+		key: info.key,
+		index: info.index,
+		autoplay: info.autoplay === AUTOPLAY_MODES.INIT
+	} : null;
+};
+/**
+* Displays a target only once (new episode...), then passes control to subsequent steps.
+* @param {(region) => {key, index?, token, autoplay?}|null} pick
+* `token` identifies the event: as long as it has already been seen, the step does nothing; a new token reactivates it.
+*/
+var showOnceStep = (pick) => ({ region, service }) => {
+	const target = pick(region);
+	if (!target?.token || service.hasSeen(region, target.token)) return null;
+	return {
+		mode: "navigate",
+		reason: "showOnce",
+		token: target.token,
+		key: target.key,
+		index: target.index,
+		autoplay: Boolean(target.autoplay)
+	};
+};
+// src/state/StateService.js
+var NOT_SAVED = /* @__PURE__ */ new Set([
+	"meta",
+	"immediate",
+	"detach",
+	"adopt"
+]);
+var realId = (id) => typeof id === "string" && id !== "" && !id.includes("#") ? id : null;
+var StateService = class {
+	#store;
+	#enabled;
+	#steps;
+	#tracked = /* @__PURE__ */ new Map();
+	constructor({ store, enabled = true, steps = [restoreSavedStep, showOnInitStep] }) {
+		if (!store) throw new TypeError("StateService: a store is required");
+		this.#store = store;
+		this.#enabled = enabled;
+		this.#steps = [...steps];
+	}
+	get enabled() {
+		return this.#enabled;
+	}
+	initialize(region) {
+		const ctx = {
+			region,
+			saved: this.read(region),
+			service: this
+		};
+		for (const step of this.#steps) {
+			let decision;
+			try {
+				decision = step(ctx);
+			} catch (error) {
+				region.report(error);
+				continue;
+			}
+			if (!decision || !this.#apply(region, decision)) continue;
+			if (decision.token != null) this.markSeen(region, decision.token);
+			return decision;
+		}
+		return null;
+	}
+	track(region) {
+		if (!this.#enabled || this.#tracked.has(region)) return;
+		this.#tracked.set(region, region.afterNavigate((ctx) => this.#save(region, ctx)));
+	}
+	untrack(region) {
+		this.#tracked.get(region)?.();
+		this.#tracked.delete(region);
+	}
+	/** @returns {{key: string, videoId: string|null, index: number}|null} */
+	read(region) {
+		if (!this.#enabled) return null;
+		const saved = this.#store.get(this.#key(region));
+		if (!saved || typeof saved.key !== "string" || !saved.key) return null;
+		return {
+			key: saved.key,
+			videoId: realId(saved.videoId),
+			index: Number.isInteger(saved.index) && saved.index >= 0 ? saved.index : 0
+		};
+	}
+	clear(region) {
+		this.#store.remove(this.#key(region));
+	}
+	hasSeen(region, token) {
+		return this.#enabled && this.#seen(region).includes(String(token));
+	}
+	markSeen(region, token) {
+		if (!this.#enabled) return;
+		const seen = this.#seen(region).filter((t) => t !== String(token));
+		seen.push(String(token));
+		this.#store.set(`seen:${region.name}`, seen.slice(-50));
+	}
+	dispose() {
+		for (const off of this.#tracked.values()) off();
+		this.#tracked.clear();
+	}
+	#save(region, { info, index, item, reason }) {
+		if (NOT_SAVED.has(reason) || !info) return;
+		const record = {
+			key: info.key,
+			videoId: realId(item?.videoId ?? info.videoIds?.[index]),
+			index
+		};
+		const previous = this.#store.get(this.#key(region));
+		if (previous && previous.key === record.key && previous.index === record.index && (previous.videoId ?? null) === record.videoId) return;
+		this.#store.set(this.#key(region), record);
+	}
+	#apply(region, { mode, key, index, autoplay }) {
+		try {
+			if (mode === "restore") return region.restore(key, { index });
+			const info = region.get(key);
+			if (!info) return false;
+			if (!(region.isCurrent(key) && (!info.isPlaylist || toIndex(index) === region.currentIndex))) region.navigate(key, {
+				index,
+				autoplay
+			});
+			return true;
+		} catch (error) {
+			region.report(error);
+			return false;
+		}
+	}
+	#seen(region) {
+		const list = this.#store.get(`seen:${region.name}`);
+		return Array.isArray(list) ? list : [];
+	}
+	#key(region) {
+		return `state:${region.name}`;
+	}
+};
 // src/behaviors/FormatBehavior.js
 var FormatBehavior = class {
 	#off = null;
 	#el = null;
+	get name() {
+		return "format";
+	}
 	attach(region) {
 		this.#off = region.afterNavigate(({ info, item }) => {
 			const el = region.element;
@@ -1628,6 +1823,9 @@ var FormatBehavior = class {
 var MuteBehavior = class {
 	#applied = /* @__PURE__ */ new WeakSet();
 	#off = null;
+	get name() {
+		return "mute";
+	}
 	attach(region) {
 		this.#off = region.afterNavigate(({ info, view, reason }) => {
 			if (!view || !info.mute || reason === "detach" || this.#applied.has(view)) return;
@@ -1656,6 +1854,9 @@ var PanelBehavior = class {
 	constructor({ panel, store = null }) {
 		this.#panel = panel;
 		this.#store = store;
+	}
+	get name() {
+		return "panel";
 	}
 	attach(region) {
 		if (this.#store) {
@@ -1721,6 +1922,9 @@ var MetaBehavior = class {
 	constructor({ meta }) {
 		this.#meta = meta;
 	}
+	get name() {
+		return "meta";
+	}
 	attach(region) {
 		this.#off = region.afterNavigate(({ info, reason }) => {
 			if (reason === "meta" || reason === "detach") return;
@@ -1748,6 +1952,9 @@ var ActiveLinkBehavior = class {
 		this.#classes = String(Array.isArray(activeClass) ? activeClass.join(" ") : activeClass ?? "").split(/\s+/).filter(Boolean);
 		this.#whenPlaying = whenPlaying;
 	}
+	get name() {
+		return "activeLink";
+	}
 	attach(region) {
 		if (!this.#classes.length) return;
 		this.#offs.push(region.afterNavigate((ctx) => this.#apply(region, ctx)), region.on("state", () => this.#apply(region, region.context("state"))));
@@ -1767,66 +1974,6 @@ var ActiveLinkBehavior = class {
 		}
 	}
 };
-// src/behaviors/PersistenceBehavior.js
-var NOT_SAVED = /* @__PURE__ */ new Set([
-	"meta",
-	"immediate",
-	"detach",
-	"adopt"
-]);
-/** ROLE: remember where each region was (info key + item) and restore it. */
-var PersistenceBehavior = class {
-	#store;
-	#enabled;
-	#offs = /* @__PURE__ */ new Map();
-	constructor({ store, enabled = true }) {
-		this.#store = store;
-		this.#enabled = enabled;
-	}
-	attach(region) {
-		if (!this.#enabled) return;
-		const offHook = region.afterNavigate(({ info, index, reason }) => {
-			if (NOT_SAVED.has(reason) || !info) return;
-			this.#store.set(this.#key(region), {
-				key: info.key,
-				index
-			});
-		});
-		const offError = region.on("error", () => this.#store.remove(this.#key(region)));
-		this.#offs.set(region, () => {
-			offHook();
-			offError();
-		});
-	}
-	dispose(region) {
-		this.#offs.get(region)?.();
-		this.#offs.delete(region);
-	}
-	/** @returns {{key: string, index: number}|null} the saved index is sanitized (a bad one is the first item). */
-	read(region) {
-		if (!this.#enabled) return null;
-		const saved = this.#store.get(this.#key(region));
-		if (!saved?.key) return null;
-		return {
-			key: saved.key,
-			index: Number.isInteger(saved.index) && saved.index >= 0 ? saved.index : 0
-		};
-	}
-	/** @returns {boolean} true when the saved state was restored. */
-	restore(region) {
-		const saved = this.read(region);
-		if (!saved) return false;
-		let ok = false;
-		try {
-			ok = region.restore(saved.key, { index: saved.index });
-		} catch {}
-		if (!ok) this.#store.remove(this.#key(region));
-		return ok;
-	}
-	#key(region) {
-		return `state:${region.name}`;
-	}
-};
 // src/behaviors/FullscreenBehavior.js
 var STYLE_ID = "lp-fullscreen-style";
 var CSS$1 = `
@@ -1835,8 +1982,7 @@ var CSS$1 = `
 :where([data-lp-fullscreen] iframe){width:100%;height:100%;aspect-ratio:auto}
 [data-lp-fullscreen=css]{position:fixed!important;inset:0;z-index:2147483647;margin:0}
 
-/* ── Fullscreen button (same style as .lp-toggle) ── */
-:where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;line-height:1;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
+:where(.lp-fullscreen-button){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);cursor:pointer;opacity:0;transition:opacity .15s}
 :where(.lp-fullscreen-button[data-position=bottom-right]){bottom:12px}
 :where(.lp-fullscreen-button[data-position=bottom-left]){left:12px;bottom:12px}
 :where(.lp-fullscreen-button[data-position=top-right]){top:12px}
@@ -1850,9 +1996,9 @@ var CSS$1 = `
 :where(:hover) > .lp-fullscreen-button,.lp-fullscreen-button:focus-visible,:where([data-lp-fullscreen]) > .lp-fullscreen-button:focus-visible{opacity:1}
 @media(hover:none){:where(.lp-fullscreen-button){opacity:1}}
 
-/* Protection against page styles (identical to the toggle) */
-.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
-.lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
+/* Protection against page styles (button reset, :focus-visible), as for the toggle */
+.lp-fullscreen-button.lp-fullscreen-button{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(0,0,0,.55));color:var(--lp-toggle-color,#fff);font:inherit;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
+.lp-fullscreen-button.lp-fullscreen-button:focus-visible{outline:2px solid var(--lp-accent,#f7931e);outline-offset:2px}
 `;
 var ICON_ENTER = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\"/></svg>";
 var ICON_EXIT = "<svg viewBox=\"0 0 24 24\" width=\"20\" height=\"20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5\"/></svg>";
@@ -1871,8 +2017,6 @@ var FullscreenBehavior = class {
 	#button = null;
 	#offs = [];
 	#restorePosition = null;
-	#onKey = (event) => event.key === "Escape" && this.#exit();
-	#onChange = () => this.#refresh();
 	/** @param {{enter?: string, exit?: string}} [options.labels] Texts of the button (title and aria-label). */
 	constructor({ labels = {} } = {}) {
 		this.#labels = {
@@ -1880,6 +2024,9 @@ var FullscreenBehavior = class {
 			exit: "Exit fullscreen",
 			...labels
 		};
+	}
+	get name() {
+		return "fullscreen";
 	}
 	attach(region) {
 		this.#region = region;
@@ -1894,10 +2041,10 @@ var FullscreenBehavior = class {
 		document.removeEventListener("webkitfullscreenchange", this.#onChange);
 		this.#remove();
 	}
+	#onKey = (event) => event.key === "Escape" && this.#exit();
+	#onChange = () => this.#refresh();
 	#sync({ view, reason }) {
 		const host = this.#region.element;
-		const unsafeHost = view?.owned === false && (host === document.body || host === document.documentElement);
-		if (!(host && view?.root && reason !== "detach" && this.#region.fullscreenMode === "host") || unsafeHost) return this.#remove();
 		if (!(host && view?.root && reason !== "detach" && this.#region.fullscreenMode === "host")) return this.#remove();
 		if (host !== this.#host) {
 			this.#remove();
@@ -2379,7 +2526,7 @@ var YouTubeInfoParser = class extends InfoParser {
 		});
 	}
 	parseFromFrame(frame) {
-		if (!frame || frame.tagName !== "IFRAME") throw new Error(`Expected an IFRAME element, but received: ${describe(frame)}`);
+		if (!frame || frame.tagName !== "IFRAME") throw new Error(`Expected an IFRAME element, but received: ${describe$1(frame)}`);
 		const urlInfos = this.parseSrc(frame.src);
 		if (!urlInfos) throw new Error(`Invalid iframe src: "${frame.src || "(empty)"}"`);
 		const host = frame.parentElement;
@@ -2725,8 +2872,6 @@ var MediaView = class {
 	command(name, args = null) {
 		return false;
 	}
-	/** Called when an existing iframe is adopted (load() is never called for it). */
-	attachInfo(info) {}
 	dispose() {
 		this.#listeners.clear();
 		this.#root = null;
@@ -3006,19 +3151,14 @@ var YouTubeView = class extends MediaView {
 	#fullscreen;
 	#controls;
 	#related;
-	#autoAdvance;
-	#info = null;
-	#index = 0;
-	#revert = null;
 	#bridge = null;
-	constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true, related = true, autoAdvance = true }) {
+	constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true, related = true }) {
 		super();
 		this.#builder = builder;
 		this.#createIframe = createIframe;
 		this.#fullscreen = fullscreen;
 		this.#controls = controls;
 		this.#related = related;
-		this.#autoAdvance = autoAdvance;
 		if (iframe) {
 			this.#prepareAdopted(iframe);
 			this.#attach(iframe, false);
@@ -3038,9 +3178,6 @@ var YouTubeView = class extends MediaView {
 		if (changed || restricted) iframe.src = src;
 	}
 	load(info, { autoplay = false, index = 0 } = {}) {
-		this.#info = info;
-		this.#index = index;
-		this.#revert = null;
 		const verb = autoplay ? "load" : "cue";
 		if (!this.root) {
 			this.#attach(this.#createIframe(this.#src(info, {
@@ -3079,33 +3216,26 @@ var YouTubeView = class extends MediaView {
 		if (info.mute) this.mute();
 	}
 	play() {
-		this.#revert = null;
 		this.#bridge?.command("playVideo");
 	}
 	pause() {
 		this.#bridge?.command("pauseVideo");
 	}
 	next() {
-		this.#revert = null;
 		this.#bridge?.command("nextVideo");
 	}
 	previous() {
-		this.#revert = null;
 		this.#bridge?.command("previousVideo");
 	}
 	playAt(index) {
-		this.#revert = null;
 		this.#bridge?.command("playVideoAt", [index]);
 	}
 	seekTo(seconds, { play = true } = {}) {
-		this.#revert = null;
 		this.#bridge?.command("seekTo", [seconds, true]);
 		if (play) this.#bridge?.command("playVideo");
 	}
 	/** One postMessage, the iframe is kept. Without autoplay the item is only cued. */
 	selectItem(info, index, { autoplay = true } = {}) {
-		this.#revert = null;
-		this.#index = index;
 		if (autoplay) return this.playAt(index);
 		if (info instanceof VideoListInfo) this.#bridge?.command("cuePlaylist", [
 			info.videoIds,
@@ -3133,9 +3263,6 @@ var YouTubeView = class extends MediaView {
 		this.#bridge.command(name, args);
 		return true;
 	}
-	attachInfo(info) {
-		this.#info = info;
-	}
 	dispose() {
 		this.#bridge?.disconnect();
 		this.#bridge = null;
@@ -3158,17 +3285,10 @@ var YouTubeView = class extends MediaView {
 	}
 	#onBridgeEvent(e) {
 		switch (e.type) {
-			case YouTubeBridgeEvent.PlaylistIndexChange:
-				if (this.#revert !== null) {
-					const back = this.#revert;
-					this.#revert = null;
-					return this.#revertTo(back);
-				}
-				this.#index = e.index;
-				return this.emit({
-					type: "itemChange",
-					index: e.index
-				});
+			case YouTubeBridgeEvent.PlaylistIndexChange: return this.emit({
+				type: "itemChange",
+				index: e.index
+			});
 			case YouTubeBridgeEvent.VideoPlay: return this.emit({
 				type: "state",
 				state: "playing"
@@ -3177,13 +3297,10 @@ var YouTubeView = class extends MediaView {
 				type: "state",
 				state: "paused"
 			});
-			case YouTubeBridgeEvent.VideoEnded:
-				if (!this.#autoAdvance) this.#revert = this.#index;
-				return this.emit({
-					type: "state",
-					state: "ended",
-					index: this.#index
-				});
+			case YouTubeBridgeEvent.VideoEnded: return this.emit({
+				type: "state",
+				state: "ended"
+			});
 			case YouTubeBridgeEvent.VolumeChange:
 			case YouTubeBridgeEvent.MuteChange: return this.emit({
 				type: "sound",
@@ -3200,22 +3317,6 @@ var YouTubeView = class extends MediaView {
 				error: /* @__PURE__ */ new Error(`YouTube player error ${e.code}`)
 			});
 		}
-	}
-	#revertTo(index) {
-		this.#bridge.command("pauseVideo");
-		const info = this.#info;
-		if (info instanceof VideoListInfo) this.#bridge.command("cuePlaylist", [
-			info.videoIds,
-			index,
-			0
-		]);
-		else if (info instanceof PlaylistInfo) this.#bridge.command("cuePlaylist", [{
-			list: info.playlistId,
-			listType: "playlist",
-			index,
-			startSeconds: 0
-		}]);
-		else this.#bridge.command("playVideoAt", [index]);
 	}
 	#src(info, { autoplay, index }) {
 		const view = {
@@ -3328,15 +3429,14 @@ var YouTubeProvider = class extends MediaProvider {
 		if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 		return this.#infoParser.parseDefinition(definition);
 	}
-	createView({ iframe = null, fullscreen = true, controls = true, related = true, autoAdvance = true } = {}) {
+	createView({ iframe = null, fullscreen = true, controls = true, related = true } = {}) {
 		return new YouTubeView({
 			builder: this.#embedSrcBuilder,
 			createIframe: (src) => this.#iframes.create("youtube", src, { fullscreen }),
 			iframe,
 			fullscreen,
 			controls,
-			related,
-			autoAdvance
+			related
 		});
 	}
 };
@@ -3400,7 +3500,7 @@ var OkruInfoParser = class extends InfoParser {
 		});
 	}
 	parseFromFrame(frame) {
-		if (!frame || frame.tagName !== "IFRAME") throw new Error(`Expected an IFRAME element, but received: ${describe(frame)}`);
+		if (!frame || frame.tagName !== "IFRAME") throw new Error(`Expected an IFRAME element, but received: ${describe$1(frame)}`);
 		const urlInfos = this.parseSrc(frame.src);
 		if (!urlInfos) throw new Error(`Invalid iframe src: "${frame.src || "(empty)"}"`);
 		const host = frame.parentElement;
@@ -3841,7 +3941,6 @@ var OkruView = class extends MediaView {
 	#index = 0;
 	#started = false;
 	#controls;
-	#autoAdvance;
 	/**
 	* @param {OkruEmbedSrcBuilder} options.urlBuilder
 	* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
@@ -3849,12 +3948,11 @@ var OkruView = class extends MediaView {
 	* @param {boolean} fullscreen
 	* @param {boolean} controls
 	*/
-	constructor({ urlBuilder, createIframe = null, iframe = null, fullscreen = true, controls = true, autoAdvance = true }) {
+	constructor({ urlBuilder, createIframe = null, iframe = null, fullscreen = true, controls = true }) {
 		super();
 		this.#urlBuilder = urlBuilder;
 		this.#createIframe = createIframe;
 		this.#controls = controls;
-		this.#autoAdvance = autoAdvance;
 		if (iframe) {
 			const reloaded = !fullscreen && restrictIframeFullscreen(iframe);
 			if (reloaded) iframe.src = iframe.src;
@@ -3991,7 +4089,7 @@ var OkruView = class extends MediaView {
 					state: "ended",
 					index: this.#index
 				});
-				if (this.#autoAdvance && this.#index + 1 < this.#items.length) this.next();
+				if (this.#index + 1 < this.#items.length) this.next();
 				return;
 			case OkruBridgeEvent.VolumeChange:
 			case OkruBridgeEvent.MuteChange: return this.emit({
@@ -4034,14 +4132,13 @@ var OkruProvider = class extends MediaProvider {
 		if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 		return this.#infoParser.parseDefinition(definition);
 	}
-	createView({ iframe = null, fullscreen = true, controls = true, autoAdvance = true } = {}) {
+	createView({ iframe = null, fullscreen = true, controls = true } = {}) {
 		return new OkruView({
 			urlBuilder: this.#urlBuilder,
 			createIframe: (src) => this.#iframes.create("okru", src, { fullscreen }),
 			iframe,
 			fullscreen,
-			controls,
-			autoAdvance
+			controls
 		});
 	}
 };
@@ -4423,9 +4520,16 @@ var ThumbnailService = class {
 	constructor({ createImage = () => new Image() } = {}) {
 		this.createImage = createImage;
 	}
+	/** @returns {Promise<string|null>} The url if it loads as an image, null otherwise. Never rejects. */
 	resolve(url) {
 		if (!url) return Promise.resolve(null);
-		if (!this.#pending.has(url)) this.#pending.set(url, this.#load(url));
+		if (!this.#pending.has(url)) {
+			const p = this.#load(url);
+			this.#pending.set(url, p);
+			p.then((result) => {
+				if (!result) this.#pending.delete(url);
+			});
+		}
 		return this.#pending.get(url);
 	}
 	#load(url) {
@@ -4439,10 +4543,8 @@ var ThumbnailService = class {
 };
 // src/ui/panel/ItemRenderer.js
 function safeHttpUrl(value) {
-	const raw = String(value ?? "").trim();
-	if (!raw) return null;
 	try {
-		const u = new URL(raw, globalThis.location?.href);
+		const u = new URL(String(value).trim(), globalThis.location?.href);
 		return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
 	} catch {
 		return null;
@@ -4453,7 +4555,7 @@ var ItemRenderer = class {
 		this._thumbnails = thumbnails ?? new ThumbnailService();
 	}
 	render(item, index, isCurrent = false) {
-		const title = decodeEntities(item.title) || `Video ${index + 1}`;
+		const title = item.title || `Video ${index + 1}`;
 		const row = document.createElement("div");
 		row.className = "lp-item";
 		row.dataset.index = String(index);
@@ -4474,7 +4576,7 @@ var ItemRenderer = class {
 			const href = safeHttpUrl(item.channelUrl);
 			const chan = document.createElement(href ? "a" : "div");
 			chan.className = "lp-chan";
-			chan.textContent = decodeEntities(item.channel);
+			chan.textContent = item.channel;
 			if (href) {
 				chan.href = href;
 				chan.target = "_blank";
@@ -4486,18 +4588,12 @@ var ItemRenderer = class {
 		if (item.thumbnail) {
 			const thumb = document.createElement("div");
 			thumb.className = "lp-thumb";
-			thumb.dataset.state = "loading";
 			const image = document.createElement("img");
 			image.alt = "";
 			image.loading = "lazy";
-			new Promise((resolve) => resolve(this._thumbnails.resolve(item.thumbnail))).catch(() => null).then((url) => {
-				if (url) {
-					image.src = url;
-					thumb.dataset.state = "loaded";
-				} else {
-					image.remove();
-					thumb.dataset.state = "error";
-				}
+			this._thumbnails.resolve(item.thumbnail).then((url) => {
+				if (url) image.src = url;
+				else thumb.remove();
 			});
 			const tn = document.createElement("span");
 			tn.className = "lp-tn";
@@ -4534,7 +4630,6 @@ var PANEL_CSS = `
 :where(.lp-handle){position:absolute;top:0;bottom:0;left:-5px;z-index:2;width:10px;cursor:col-resize;touch-action:none}
 :where(.lp-handle)::after{content:"";position:absolute;top:0;bottom:0;left:4px;width:2px;background:var(--_accent);opacity:0;transition:opacity .15s}
 :where(.lp-handle:hover,.lp-handle:focus-visible,[data-lp-resizing] .lp-handle)::after{opacity:.8}
-:where(.lp-thumb[data-state=error])::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-style:solid;border-width:8px 0 8px 14px;border-color:transparent transparent transparent var(--_muted);opacity:.5}
 
 /* Header */
 :where(.lp-head){position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 8px 12px 16px;background:var(--_head);border-bottom:1px solid var(--_line);color:var(--_text-on);font-size:16px}
@@ -4575,8 +4670,7 @@ var PANEL_CSS = `
 :where(.lp-group-head[aria-expanded=false])::after{transform:translateY(1px) rotate(-45deg)}
 :where(.lp-group[data-collapsed] .lp-group-items){display:none}
 
-/* ── Toggle button (same style as .lp-fullscreen-button) ── */
-:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;display:grid;place-items:center;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;line-height:1;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
+:where(.lp-toggle){position:absolute;z-index:calc(var(--lp-z,999) + 1);width:36px;height:36px;padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font-size:18px;cursor:pointer;opacity:0;transition:opacity .15s,right .2s}
 :where(.lp-toggle[data-pos=top-right]){top:8px;right:60px}
 :where(.lp-toggle[data-pos=bottom-left]){left:140px;bottom:20px}
 /* open panel: the right-anchored toggle moves to the left of the panel */
@@ -4596,19 +4690,20 @@ var PANEL_CSS = `
   :where(.lp-host[data-lp-anchored] .lp-toggle[data-pos=bottom-left]){left:calc(anchor(left,0px) + 140px);bottom:calc(anchor(bottom,0px) + 20px)}
 }
 
-/* ── Protection against page styles ── */
+/* ── Protection against page styles ──
+   The rules above use :where() (specificity 0): the page can restyle everything, and layout / position
+   stay easy to override. The few elements that a page reset usually hits (button, a, :focus-visible)
+   are restored below at a higher specificity, hover and active states included. */
 .lp-host .lp-panel button.lp-close{padding:0;border:0;border-radius:50%;background:transparent;color:var(--_text-on);font:inherit;font-size:0;line-height:1;box-shadow:none;transform:none;transition:background-color .15s}
 .lp-host .lp-panel button.lp-close:hover{background:var(--_hover)}
 .lp-host .lp-panel button.lp-group-head{padding:12px 16px;border:0;border-bottom:1px solid var(--_line);border-radius:0;background:transparent;color:var(--_text-on);font:inherit;font-size:14px;font-weight:700;line-height:normal;box-shadow:none;transform:none;transition:none}
 .lp-host .lp-panel button.lp-group-head:hover{background:var(--_hover)}
+.lp-host.lp-host button.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
 .lp-host .lp-panel a.lp-chan{color:var(--_muted);text-decoration:none}
 .lp-host .lp-panel a.lp-chan:hover{color:var(--_text-on);text-decoration:underline}
 .lp-host .lp-panel :is(.lp-item,.lp-group-head,.lp-close):focus-visible{outline:2px solid var(--_accent);outline-offset:-2px}
 .lp-host .lp-panel .lp-handle:focus-visible{outline:none}
-
-/* Toggle: protection (identical to the fullscreen button) */
-.lp-toggle.lp-toggle{padding:0;border:0;border-radius:50%;background:var(--lp-toggle-bg,rgba(33,33,33,.85));color:var(--lp-toggle-color,#fff);font:inherit;font-size:18px;line-height:1;box-shadow:none;transform:none;transition:opacity .15s,right .2s}
-.lp-toggle.lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
+.lp-host.lp-host .lp-toggle:focus-visible{outline:2px solid var(--lp-accent,#3ea6ff);outline-offset:2px}
 `;
 function ensureRelative(el) {
 	if (getComputedStyle(el).position === "static") el.style.position = "relative";
@@ -5232,7 +5327,7 @@ var TikTokInfoParser = class extends InfoParser {
 		});
 	}
 	parseFromFrame(frame) {
-		if (!frame || frame.tagName !== "IFRAME") throw new Error(`Expected an IFRAME element, but received: ${describe(frame)}`);
+		if (!frame || frame.tagName !== "IFRAME") throw new Error(`Expected an IFRAME element, but received: ${describe$1(frame)}`);
 		const urlInfos = this.parseSrc(frame.src);
 		const host = frame.parentElement;
 		if (!host) throw new Error(`Iframe has no parent element (src: "${frame.src || "(empty)"}")`);
@@ -5673,7 +5768,6 @@ var TikTokView = class extends MediaView {
 	#fullscreen;
 	#controls;
 	#related;
-	#autoAdvance;
 	#muteOnLoad = false;
 	#started = false;
 	/** Commands that need a started player: [name, args][] */
@@ -5690,14 +5784,13 @@ var TikTokView = class extends MediaView {
 	* @param {(src: string) => HTMLIFrameElement} [options.createIframe] Required unless an iframe is adopted.
 	* @param {HTMLIFrameElement} [options.iframe] An existing iframe to adopt.
 	*/
-	constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true, related = true, autoAdvance = true }) {
+	constructor({ builder, createIframe = null, iframe = null, fullscreen = true, controls = true, related = true }) {
 		super();
 		this.#builder = builder;
 		this.#createIframe = createIframe;
 		this.#fullscreen = fullscreen;
 		this.#controls = controls;
 		this.#related = related;
-		this.#autoAdvance = autoAdvance;
 		if (iframe) {
 			const restricted = !fullscreen && restrictIframeFullscreen(iframe);
 			const { src, changed } = builder.prepareAdopted(iframe.src, {
@@ -5876,7 +5969,7 @@ var TikTokView = class extends MediaView {
 					state: "ended",
 					index: this.#index
 				});
-				if (this.#autoAdvance && this.#index + 1 < this.#items.length) this.next();
+				if (this.#index + 1 < this.#items.length) this.next();
 				return;
 			case TikTokBridgeEvent.MuteChange:
 				this.emit({
@@ -5933,15 +6026,14 @@ var TikTokProvider = class extends MediaProvider {
 		if (!definition.url) definition.url = this.#infoParser.buildUrl(definition);
 		return this.#infoParser.parseDefinition(definition);
 	}
-	createView({ iframe = null, fullscreen = true, controls = true, related = true, autoAdvance = true } = {}) {
+	createView({ iframe = null, fullscreen = true, controls = true, related = true } = {}) {
 		return new TikTokView({
 			builder: this.#embedSrcBuilder,
 			createIframe: (src) => this.#iframes.create("tiktok", src, { fullscreen }),
 			iframe,
 			fullscreen,
 			controls,
-			related,
-			autoAdvance
+			related
 		});
 	}
 };
@@ -5970,8 +6062,8 @@ var LinkPlayer = class {
 	#binder = new CommandBinder();
 	#registry;
 	#store;
+	#state;
 	#widthStore;
-	#persistence;
 	#meta;
 	#views;
 	#tooltip;
@@ -5983,7 +6075,7 @@ var LinkPlayer = class {
 	#events = new Emitter();
 	#initialized = /* @__PURE__ */ new WeakSet();
 	#detachers = /* @__PURE__ */ new Set();
-	constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", endBehavior = "items", fullscreen = "native", controls = true, related = true, panel = true, scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, tiktokEmbedOptions = {}, store = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
+	constructor({ scope = null, definitions = null, autoScan = true, useStorage = true, tooltip = true, currentBehavior = "toggle", boundaryBehavior = "stop", fullscreen = "native", controls = true, related = true, panel = true, scanEmbeds = true, activeClass = "is-active", activeWhenPlaying = false, youtubeApiKey = null, youtubeMeta = null, youtubeMetaScope = "playlists", youtubeMetaRequired = void 0, fallbackTitle = void 0, okruEmbedBaseUrl = null, tiktokEmbedOptions = {}, store = null, stateService = null, registry = null, regionHost = null, defaultTarget = null, panelOptions = {}, itemRenderer = null, headerRenderer = null, toggleRenderer = null, groupRenderer = null, tooltipRenderer = null, thumbnails = null, onChange = noop, onState = noop, onError = (e) => console.warn("[LinkPlayer]", e.error ?? e) } = {}) {
 		this.#root = resolveScope(scope);
 		this.#isGlobal = this.#root === null;
 		this.#id = this.#isGlobal ? "lp-global" : `lp-${scopeLabel(scope, this.#root)}`;
@@ -5994,9 +6086,10 @@ var LinkPlayer = class {
 		this.#activeWhenPlaying = activeWhenPlaying;
 		this.#widthStore = defaultStore();
 		this.#store = store ?? (useStorage ? defaultStore() : new MemoryStore());
-		this.#persistence = new PersistenceBehavior({
+		this.#state = stateService ?? new StateService({
 			store: this.#store,
-			enabled: useStorage
+			enabled: useStorage,
+			steps: [restoreSavedStep, showOnInitStep]
 		});
 		this.#registry = registry ?? new ProviderRegistry([
 			new YouTubeProvider(),
@@ -6020,7 +6113,6 @@ var LinkPlayer = class {
 		this.#regionOptions = {
 			currentBehavior,
 			boundaryBehavior,
-			endBehavior,
 			fullscreen: toFullscreenMode(fullscreen, "native"),
 			controls,
 			related,
@@ -6099,6 +6191,7 @@ var LinkPlayer = class {
 		for (const detach of this.#detachers) detach();
 		this.#detachers.clear();
 		this.#binder.dispose();
+		for (const region of this.#catalog.regions) this.#state.untrack(region);
 		this.#catalog.dispose();
 		this.#tooltip?.dispose();
 		this.#events.clear();
@@ -6114,12 +6207,13 @@ var LinkPlayer = class {
 		region.use(new FormatBehavior()).use(new MetaBehavior({ meta: this.#meta })).use(new MuteBehavior()).use(new FullscreenBehavior()).use(new PanelBehavior({
 			panel: new PanelRenderer(panelOptions, itemRenderer, headerRenderer, toggleRenderer, groupRenderer, this.#thumbnails),
 			store: this.#widthStore
-		})).use(this.#persistence);
+		}));
 		if (this.#activeClass) region.use(new ActiveLinkBehavior({
 			binder: this.#binder,
 			activeClass: this.#activeClass,
 			whenPlaying: this.#activeWhenPlaying
 		}));
+		this.#state.track(region);
 		region.on("*", (event) => this.#events.emit(event.type, event));
 		return region;
 	}
@@ -6146,7 +6240,7 @@ var LinkPlayer = class {
 	}
 	#bindLink({ element, url, target: linkTarget }) {
 		const target = linkTarget ?? this.#defaultTarget;
-		if (!target) throw new Error(`Target not provided on ${describe(element)}`);
+		if (!target) throw new Error(`Target not provided on ${describe$1(element)}`);
 		const provider = this.#registry.resolve(url);
 		const region = this.getRegion(target);
 		if (!element.dataset.target) element.dataset.target = target;
@@ -6173,25 +6267,20 @@ var LinkPlayer = class {
 			return;
 		}
 		const host = frame.parentElement;
-		if (!host) throw new Error(`No parent element for ${describe(frame)} (detached from the DOM?)`);
+		if (!host) throw new Error(`No parent element for ${describe$1(frame)} (detached from the DOM?)`);
 		host.id ||= `host:${uniqueId()}`;
 		const name = this.#catalog.nameOf(host) ?? (host.dataset.region ||= host.id);
 		this.#catalog.bind(name, host).adopt(frame, provider.getInfoFromFrame(frame));
 	}
 	#init(region) {
-		if (this.#persistence.restore(region) && region.view) return;
-		const first = region.infos.find((info) => info.showOnInit);
-		if (first && !region.isCurrent(first.key)) region.navigate(first.key, {
-			autoplay: first.autoplay === AUTOPLAY_MODES.INIT,
-			index: first.index
-		});
+		this.#state.initialize(region);
 	}
 };
 /** Values are read when the tooltip opens, so what the API or the definitions filled in later is used. */
 function tooltipData(info) {
 	const first = info.isPlaylist ? info.videos[0] : info;
 	return {
-		title: decodeEntities(first?.title ?? ""),
+		title: first?.title ?? "",
 		thumbnail: first?.thumbnail || null
 	};
 }
@@ -6232,6 +6321,9 @@ var LoopBehavior = class LoopBehavior {
 	static #check(mode) {
 		if (!MODES.has(mode)) throw new TypeError(`LoopBehavior: unknown mode ${JSON.stringify(mode)} (expected ${[...MODES].join(", ")})`);
 		return mode;
+	}
+	get name() {
+		return "loop";
 	}
 	get mode() {
 		return this.#mode;
@@ -6379,6 +6471,9 @@ var PlayButtonBehavior = class {
 		};
 		this.#playingClass = playingClass;
 	}
+	get name() {
+		return "playButton";
+	}
 	attach(region) {
 		this.#region = region;
 		const onClick = () => region.togglePlay();
@@ -6415,171 +6510,6 @@ var PlayButtonBehavior = class {
 		}
 	}
 };
-// src/element/LinkPlayerElement.js
-/** HTMLElement does not exist in Node (SSR / tests): the import must not crash. */
-var Base = globalThis.HTMLElement ?? class {};
-var STYLE = `:where(link-player){display:block}`;
-/** attribute -> LinkPlayer option (strings) */
-var STRING_ATTRS = {
-	"current-behavior": "currentBehavior",
-	"boundary-behavior": "boundaryBehavior",
-	"end-behavior": "endBehavior",
-	"fullscreen": "fullscreen",
-	"default-target": "defaultTarget",
-	"active-class": "activeClass",
-	"youtube-api-key": "youtubeApiKey",
-	"youtube-meta-scope": "youtubeMetaScope",
-	"okru-embed-base-url": "okruEmbedBaseUrl"
-};
-/** attribute -> LinkPlayer option (booleans: present / "" / "true" = true, "false" / "0" / "no" = false) */
-var BOOL_ATTRS = {
-	"controls": "controls",
-	"related": "related",
-	"panel": "panel",
-	"tooltip": "tooltip",
-	"use-storage": "useStorage",
-	"scan-embeds": "scanEmbeds",
-	"active-when-playing": "activeWhenPlaying"
-};
-var SELECTOR = "[data-link],[data-region],iframe";
-/** A node the lib itself added (panel, buttons...) or an iframe it already handles is not news. */
-function isRelevant(node) {
-	if (node.nodeType !== 1) return false;
-	if ([...node.classList].some((c) => c.startsWith("lp-"))) return false;
-	if (node.localName === "iframe") return !isClaimed(node);
-	return node.matches(SELECTOR) || node.querySelector(SELECTOR) !== null;
-}
-/**
-* <link-player> : a LinkPlayer whose scope is the element itself.
-*
-*   <link-player default-target="main" fullscreen="host">
-*     <a data-link href="https://youtu.be/...">Video</a>
-*     <div data-region="main"></div>
-*   </link-player>
-*
-* Attributes: see STRING_ATTRS / BOOL_ATTRS. Anything else (renderers, definitions, store...) goes through the
-* `options` property, which wins over the attributes: `el.options = { definitions: [...] }`.
-* Events (bubbling CustomEvent, `detail` = the lib event): lp-change, lp-state, lp-error.
-*/
-var LinkPlayerElement = class extends Base {
-	static observedAttributes = [...Object.keys(STRING_ATTRS), ...Object.keys(BOOL_ATTRS)];
-	#player = null;
-	#options = {};
-	#observer = null;
-	#scanRaf = 0;
-	#rebuildQueued = false;
-	/** The underlying LinkPlayer (null until the element is connected and the page parsed). */
-	get player() {
-		return this.#player;
-	}
-	get options() {
-		return this.#options;
-	}
-	set options(value) {
-		this.#options = { ...value };
-		this.#queueRebuild();
-	}
-	connectedCallback() {
-		injectStyles("lp-element-style", STYLE);
-		if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", this.#start, { once: true });
-		else this.#start();
-	}
-	disconnectedCallback() {
-		document.removeEventListener("DOMContentLoaded", this.#start);
-		this.#destroy();
-	}
-	attributeChangedCallback(name, previous, next) {
-		if (previous !== next) this.#queueRebuild();
-	}
-	scan() {
-		this.#player?.scan();
-	}
-	getRegion(name) {
-		return this.#player?.getRegion(name) ?? null;
-	}
-	navigate(name, key, options) {
-		return this.#player?.navigate(name, key, options);
-	}
-	nextInfo(name, options) {
-		return this.#player?.nextInfo(name, options) ?? false;
-	}
-	previousInfo(name, options) {
-		return this.#player?.previousInfo(name, options) ?? false;
-	}
-	#start = () => {
-		if (this.isConnected && !this.#player) this.#build();
-	};
-	#queueRebuild() {
-		if (!this.#player || this.#rebuildQueued) return;
-		this.#rebuildQueued = true;
-		queueMicrotask(() => {
-			this.#rebuildQueued = false;
-			if (this.isConnected) this.#build();
-		});
-	}
-	#fromAttributes() {
-		const options = {};
-		for (const [attribute, option] of Object.entries(STRING_ATTRS)) if (this.hasAttribute(attribute)) options[option] = this.getAttribute(attribute);
-		for (const [attribute, option] of Object.entries(BOOL_ATTRS)) if (this.hasAttribute(attribute)) options[option] = toBoolean(this.getAttribute(attribute));
-		return options;
-	}
-	#emit(type, event) {
-		this.dispatchEvent(new CustomEvent(`lp-${type}`, {
-			detail: event,
-			bubbles: true
-		}));
-	}
-	#build() {
-		this.#destroy();
-		try {
-			this.#player = new LinkPlayer({
-				onChange: (e) => this.#emit("change", e),
-				onState: (e) => this.#emit("state", e),
-				onError: (e) => this.#emit("error", e),
-				...this.#fromAttributes(),
-				...this.#options,
-				scope: this
-			});
-		} catch (error) {
-			this.#emit("error", {
-				error,
-				element: this
-			});
-			return;
-		}
-		this.#observe();
-	}
-	/** The lib has no observer: new links / regions / iframes added later are picked up here. */
-	#observe() {
-		this.#observer = new MutationObserver((records) => {
-			if (!records.some((r) => [...r.addedNodes].some(isRelevant) || [...r.removedNodes].some((n) => n.nodeType === 1 && n.localName !== "iframe" && (n.matches("[data-link],[data-region]") || n.querySelector("[data-link],[data-region]")))) || this.#scanRaf) return;
-			this.#scanRaf = requestAnimationFrame(() => {
-				this.#scanRaf = 0;
-				this.#player?.scan();
-			});
-		});
-		this.#observer.observe(this, {
-			childList: true,
-			subtree: true
-		});
-	}
-	#destroy() {
-		this.#observer?.disconnect();
-		this.#observer = null;
-		cancelAnimationFrame(this.#scanRaf);
-		this.#scanRaf = 0;
-		this.#player?.dispose();
-		this.#player = null;
-	}
-};
-/** Registers the element. Safe to call twice. @returns the class registered under that name, or null (no DOM). */
-function defineLinkPlayer(tagName = "link-player", registry = globalThis.customElements) {
-	if (!registry) return null;
-	const existing = registry.get(tagName);
-	if (existing) return existing;
-	registry.define(tagName, LinkPlayerElement);
-	return LinkPlayerElement;
-}
-export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, LinkPlayerElement, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruBridgeEvent, OkruIframeBridge, OkruProvider, PanelBehavior, PanelRenderer, PersistenceBehavior, PlayButtonBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, ThumbnailService, TikTokBridgeEvent, TikTokEmbedSrcBuilder, TikTokIframeBridge, TikTokInfoParser, TikTokProvider, TikTokView, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeBridgeEvent, YouTubeDataApi, YouTubeIframeBridge, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, defineLinkPlayer, groupBySeason, toFullscreenMode };
+export { AUTOPLAY_MODES, ActiveLinkBehavior, ContentAdapter, Emitter, FORMATS, FULLSCREEN_MODES, FormatBehavior, FullscreenBehavior, GroupRenderer, HeaderRenderer, IframeFactory, InfoParser, ItemRenderer, JsonStore, LinkPlayer, LoopBehavior, MediaProvider, MediaView, MemoryStore, MetaBehavior, MetaService, MuteBehavior, OkruBridgeEvent, OkruIframeBridge, OkruProvider, PanelBehavior, PanelRenderer, PlayButtonBehavior, PlaylistInfo, ProviderRegistry, Region, RegionHost, SOURCE_KINDS, SingleActiveAdapter, SrcInfo, StateService, ThumbnailService, TikTokBridgeEvent, TikTokEmbedSrcBuilder, TikTokIframeBridge, TikTokInfoParser, TikTokProvider, TikTokView, ToggleRenderer, Tooltip, TooltipRenderer, UrlInfo, VideoInfo, VideoListInfo, YouTubeBridgeEvent, YouTubeDataApi, YouTubeIframeBridge, YouTubeMetaResolver, YouTubeProvider, applyDefinition, applyItems, defaultStore, groupBySeason, restoreSavedStep, showOnInitStep, showOnceStep, toFullscreenMode };
 
 //# sourceMappingURL=link-player.es.js.map

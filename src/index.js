@@ -22,6 +22,10 @@ export {TikTokInfoParser} from './providers/tiktok/TikTokInfoParser.js';
 export {TikTokProvider} from './providers/tiktok/TikTokProvider.js';
 export {TikTokView} from './providers/tiktok/TikTokView.js';
 
+// states
+export {StateService} from "./state/StateService.js";
+export {restoreSavedStep, showOnInitStep, showOnceStep} from "./state/steps.js";
+
 // ── YouTube metadata (your own resolver can reuse them) ──
 export {YouTubeMetaResolver} from "./providers/youtube/YouTubeMetaResolver.js";
 export {YouTubeDataApi} from "./providers/youtube/YouTubeDataApi.js";
@@ -43,7 +47,6 @@ export {FormatBehavior} from "./behaviors/FormatBehavior.js";
 export {MetaBehavior} from "./behaviors/MetaBehavior.js";
 export {MuteBehavior} from "./behaviors/MuteBehavior.js";
 export {PanelBehavior} from "./behaviors/PanelBehavior.js";
-export {PersistenceBehavior} from "./behaviors/PersistenceBehavior.js";
 export {LoopBehavior} from "./behaviors/LoopBehavior.js";
 export {PlayButtonBehavior} from "./behaviors/PlayButtonBehavior.js";
 
@@ -70,6 +73,3 @@ export {Emitter} from "./utils/Emitter.js";
 export {MemoryStore, JsonStore, defaultStore} from "./utils/storage.js";
 export {AUTOPLAY_MODES, FORMATS, SOURCE_KINDS} from "./utils/helpers.js";
 export {FULLSCREEN_MODES, toFullscreenMode} from "./utils/fullscreen.js";
-
-// Web components
-export { LinkPlayerElement, defineLinkPlayer } from "./element/LinkPlayerElement.js";

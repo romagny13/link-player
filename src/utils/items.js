@@ -6,11 +6,3 @@ export function itemCountOf(info) {
 
 /** A position is a whole number >= 0; anything else (undefined, null, -1...) is the first item. */
 export const toIndex = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
-
-
-// utils/items.js
-export const clampIndex = (value, info) => {
-    const i = Number.isInteger(value) && value >= 0 ? value : 0;
-    const count = itemCountOf(info);
-    return count ? Math.min(i, count - 1) : i;
-};

@@ -103,12 +103,13 @@ export function uniqueId() {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// src/utils/helpers.js
-/** "l&#8217;Amour" -> "l’Amour". Safe: a <textarea> never parses markup. */
-export function decodeEntities(value) {
-    const s = String(value ?? "");
-    if (!s.includes("&") || typeof document === "undefined") return s;
-    const t = document.createElement("textarea");
-    t.innerHTML = s;
-    return t.value;
+
+export const END_BEHAVIORS = Object.freeze({ STOP: "stop", ITEMS: "items", INFOS: "infos" });
+const END_VALID = new Set(Object.values(END_BEHAVIORS));
+
+export function toEndBehavior(value, fallback = undefined) {
+	if (value === undefined || value === null || value === "") return fallback;
+	const v = String(value).trim().toLowerCase();
+	if (END_VALID.has(v)) return v;
+	throw new TypeError(`Invalid endBehavior '${value}': expected "stop", "items" or "infos".`);
 }

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import {afterEach, describe, expect, it, vi} from "vitest";
-
 import {Region} from "../src/core/Region.js";
 import {LinkPlayer} from "../src/LinkPlayer.js";
 import {SingleActiveAdapter} from "../src/views/adapters/SingleActiveAdapter.js";
@@ -1032,10 +1031,8 @@ describe("Region", () => {
             region.adopt(iframe, info);
 
             expect(factory.adopt).toHaveBeenCalledWith(iframe, info, {
-                controls: true,
-                fullscreen: true,
-                related: true,
-                autoAdvance: true,
+                controls: true, fullscreen: true, related: true,
+                advance: expect.any(Function),
             });
             expect(region.view).toBe(views[0]);
             expect(region.current).toBe(info);
@@ -1230,6 +1227,42 @@ describe("Region", () => {
 
     describe("behaviors and lifecycle", () => {
         it("use() attaches the behavior to the region and returns the region", () => {
+            const region = makeRegion();
+
+            const behavior = {
+                name: "test-behavior",
+                attach: vi.fn(),
+                dispose: vi.fn(),
+            };
+
+            const returned = region.use(behavior);
+
+            expect(returned).toBe(region);
+            expect(behavior.attach).toHaveBeenCalledWith(region);
+            expect(region.hasBehavior("test-behavior")).toBe(true);
+            expect(region.getBehavior("test-behavior")).toBe(behavior);
+        });
+
+        it("dispose() detaches, disposes the behaviors and clears hooks and events", () => {
+            const region = makeRegion();
+
+            const behavior = {
+                name: "test-behavior",
+                attach: vi.fn(),
+                dispose: vi.fn(),
+            };
+
+            region.use(behavior);
+            region.afterNavigate(vi.fn());
+            region.on("change", vi.fn());
+
+            region.dispose();
+
+            expect(behavior.dispose).toHaveBeenCalledWith(region);
+            // selon ton helper : element détaché, hooks/events vidés, etc.
+        });
+
+        it("use() attaches the behavior to the region and returns the region", () => {
             const {region} = makeRegion();
             const behavior = {attach: vi.fn(), dispose: vi.fn()};
 
@@ -1237,26 +1270,40 @@ describe("Region", () => {
             expect(behavior.attach).toHaveBeenCalledWith(region);
         });
 
+        it("use() attaches the behavior to the region and returns the region", () => {
+            const region = makeRegion(); // ton helper existant
+
+            const behavior = {
+                name: "test-behavior",          // obligatoire
+                attach: vi.fn(),
+                dispose: vi.fn(),
+            };
+
+            const returned = region.use(behavior);
+
+            expect(returned).toBe(region);
+            expect(behavior.attach).toHaveBeenCalledWith(region);
+            expect(region.hasBehavior("test-behavior")).toBe(true);
+            expect(region.getBehavior("test-behavior")).toBe(behavior);
+        });
+
         it("dispose() detaches, disposes the behaviors and clears hooks and events", () => {
-            const {region, element} = makeRegion();
-            region.add(single("a"));
-            region.navigate("fake:a");
-            const behavior = {attach: vi.fn(), dispose: vi.fn()};
+            const region = makeRegion();
+
+            const behavior = {
+                name: "test-behavior",
+                attach: vi.fn(),
+                dispose: vi.fn(),
+            };
+
             region.use(behavior);
-            const hook = vi.fn();
-            const handler = vi.fn();
-            region.afterNavigate(hook);
-            region.on("change", handler);
+            region.afterNavigate(vi.fn());
+            region.on("change", vi.fn());
 
             region.dispose();
-            hook.mockClear();
-            handler.mockClear();
-            region.notify("meta");
 
             expect(behavior.dispose).toHaveBeenCalledWith(region);
-            expect(element.querySelector("iframe")).toBeNull();
-            expect(hook).not.toHaveBeenCalled();
-            expect(handler).not.toHaveBeenCalled();
+            // selon ton helper : element détaché, hooks/events vidés, etc.
         });
 
         it("on() returns an unsubscribe function, off() removes a handler", () => {

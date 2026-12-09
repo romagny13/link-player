@@ -2,10 +2,19 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
     PanelRenderer,
     ensureRelative,
-} from "../../src/ui/panel/PanelRenderer.js";
 
-vi.mock("../../src/utils/dom.js", () => ({
+
+} from "../../src/ui/panel/PanelRenderer.js"; // adapte le chemin
+import {groupBySeason, GroupRenderer, HeaderRenderer, ItemRenderer, ToggleRenderer} from "../../src/index.js";
+
+vi.mock("../utils/dom.js", () => ({
     injectStyles: vi.fn(),
+}));
+
+vi.mock("../ThumbnailService.js", () => ({
+    ThumbnailService: class {
+        resolve = vi.fn(async (path) => (path ? `resolved:${path}` : null));
+    },
 }));
 
 function makeHostWithIframe() {
@@ -37,6 +46,134 @@ describe("ensureRelative", () => {
         ensureRelative(el);
         expect(el.style.position).toBe("absolute");
         el.remove();
+    });
+});
+
+describe("groupBySeason", () => {
+    it("doit retourner null s'il n'y a qu'un seul groupe utile", () => {
+        const items = [{ title: "Episode 1" }, { title: "Episode 2" }];
+        expect(groupBySeason(items)).toBeNull();
+    });
+
+    it("doit grouper à partir des titres (Season / Saison / S01)", () => {
+        const items = [
+            { title: "S01E01 Pilot" },
+            { title: "S01E02 Next" },
+            { title: "Season 2 Episode 1" },
+            { title: "Saison 2 Suite" },
+        ];
+        const groups = groupBySeason(items);
+        expect(groups).toEqual([
+            { key: 1, label: "Season 1", start: 0, end: 2 },
+            { key: 2, label: "Season 2", start: 2, end: 4 },
+        ]);
+    });
+
+    it("doit utiliser des counts explicites", () => {
+        const items = Array.from({ length: 5 }, (_, i) => ({ title: `V${i}` }));
+        const groups = groupBySeason(items, [2, 2]);
+        expect(groups).toEqual([
+            { label: "Season 1", start: 0, end: 2 },
+            { label: "Season 2", start: 2, end: 4 },
+            { label: "Other", start: 4, end: 5 },
+        ]);
+    });
+
+    it("doit retourner null si counts ne produit qu'un seul groupe", () => {
+        const items = [{ title: "A" }, { title: "B" }];
+        expect(groupBySeason(items, [10])).toBeNull();
+    });
+});
+
+describe("GroupRenderer", () => {
+    it("doit rendre un bouton de groupe avec label, count et aria-expanded", () => {
+        const el = new GroupRenderer().render({
+            label: "Season 1",
+            count: 3,
+            collapsed: true,
+        });
+        expect(el.tagName).toBe("BUTTON");
+        expect(el.className).toBe("lp-group-head");
+        expect(el.textContent).toBe("Season 1 · 3");
+        expect(el.dataset.lpAction).toBe("toggle-group");
+        expect(el.getAttribute("aria-expanded")).toBe("false");
+    });
+});
+
+describe("HeaderRenderer", () => {
+    it("doit afficher le titre et le bouton close si canClose", () => {
+        const el = new HeaderRenderer().render({ count: 4, canClose: true });
+        expect(el.className).toBe("lp-head");
+        expect(el.querySelector(".lp-head-title").textContent).toBe("Playlist · 4");
+        const close = el.querySelector(".lp-close");
+        expect(close).not.toBeNull();
+        expect(close.dataset.lpAction).toBe("close");
+    });
+
+    it("ne doit pas afficher close si canClose est false", () => {
+        const el = new HeaderRenderer().render({ count: 2, canClose: false });
+        expect(el.querySelector(".lp-close")).toBeNull();
+    });
+});
+
+describe("ToggleRenderer", () => {
+    it("doit créer un bouton toggle avec position string", () => {
+        const el = new ToggleRenderer().render({ position: "bottom-left" });
+        expect(el.className).toBe("lp-toggle");
+        expect(el.dataset.pos).toBe("bottom-left");
+        expect(el.getAttribute("aria-label")).toBe("Show playlist");
+    });
+
+    it("doit appliquer des styles si position est un objet", () => {
+        const el = new ToggleRenderer().render({
+            position: { top: "10px", left: "20px" },
+        });
+        expect(el.style.top).toBe("10px");
+        expect(el.style.left).toBe("20px");
+    });
+});
+
+describe("ItemRenderer", () => {
+    it("doit rendre un item sans thumbnail avec numéro", () => {
+        const row = new ItemRenderer().render(
+            { title: "Ma vidéo", channel: "Chaîne" },
+            2,
+            false
+        );
+        expect(row.className).toBe("lp-item");
+        expect(row.dataset.index).toBe("2");
+        expect(row.querySelector(".lp-title").textContent).toBe("Ma vidéo");
+        expect(row.querySelector(".lp-chan").textContent).toBe("Chaîne");
+        expect(row.querySelector(".lp-num").textContent).toBe("03");
+        expect(row.querySelector(".lp-thumb")).toBeNull();
+    });
+
+    it("doit marquer l'item courant", () => {
+        const row = new ItemRenderer().render({ title: "X" }, 0, true);
+        expect(row.hasAttribute("data-current")).toBe(true);
+        expect(row.getAttribute("aria-current")).toBe("true");
+    });
+
+    it("doit rendre une thumbnail et résoudre l'URL", async () => {
+        const thumbnails = {
+            resolve: vi.fn(async () => "https://cdn.test/t.jpg"),
+        };
+        const row = new ItemRenderer(thumbnails).render(
+            { title: "T", thumbnail: "path/t.jpg" },
+            0,
+            false
+        );
+        expect(row.querySelector(".lp-thumb")).not.toBeNull();
+        expect(thumbnails.resolve).toHaveBeenCalledWith("path/t.jpg");
+
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(row.querySelector("img").src).toContain("https://cdn.test/t.jpg");
+    });
+
+    it("doit utiliser un titre par défaut si absent", () => {
+        const row = new ItemRenderer().render({}, 4, false);
+        expect(row.querySelector(".lp-title").textContent).toBe("Video 5");
     });
 });
 

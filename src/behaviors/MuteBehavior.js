@@ -2,6 +2,8 @@ export class MuteBehavior {
     #applied = new WeakSet();
     #off = null;
 
+    get name() { return "mute"; }
+
     attach(region) {
         this.#off = region.afterNavigate(({info, view, reason}) => {
             if (!view || !info.mute || reason === "detach" || this.#applied.has(view)) return;

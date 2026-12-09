@@ -45,7 +45,6 @@ export class TikTokView extends MediaView {
     #fullscreen;
     #controls;
     #related;
-    #autoAdvance;
     #muteOnLoad = false;
     #started = false;
     /** Commands that need a started player: [name, args][] */
@@ -69,8 +68,7 @@ export class TikTokView extends MediaView {
                     iframe = null,
                     fullscreen = true,
                     controls = true,
-                    related = true,
-                    autoAdvance = true
+                    related = true
                 }) {
         super();
         this.#builder = builder;
@@ -78,7 +76,6 @@ export class TikTokView extends MediaView {
         this.#fullscreen = fullscreen;
         this.#controls = controls;
         this.#related = related;
-        this.#autoAdvance = autoAdvance;
         if (iframe) {
             const restricted = !fullscreen && restrictIframeFullscreen(iframe);
             const {src, changed} = builder.prepareAdopted(iframe.src, {fullscreen, controls, related});
@@ -257,8 +254,7 @@ export class TikTokView extends MediaView {
                 this.#started = false;
                 this.#deferred.length = 0;
                 this.emit({type: "state", state: "ended", index: this.#index});
-                // end behavior
-                if (this.#autoAdvance && this.#index + 1 < this.#items.length) this.next();
+                if (this.#index + 1 < this.#items.length) this.next();
                 return;
             case TikTokBridgeEvent.MuteChange:
                 this.emit({type: "sound", muted: e.muted, volume: e.volume});

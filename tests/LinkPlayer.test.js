@@ -515,7 +515,7 @@ describe("LinkPlayer", () => {
             html(`${link(A, "data-show-on-init")}${link(B)}<div id="main"></div>`);
             const first = make({useStorage: true, store});
             click($(`l-${B}`));
-            expect(store.get("state:main")).toEqual({key: keyOf(B), index: 0});
+            expect(store.get("state:main")).toEqual({key: keyOf(B), videoId: B, index: 0});
             first.dispose();
 
             document.body.innerHTML = "";

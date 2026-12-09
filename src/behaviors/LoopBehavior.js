@@ -39,6 +39,8 @@ export class LoopBehavior {
         return mode;
     }
 
+    get name() { return "loop"; }
+
     get mode() {
         return this.#mode;
     }

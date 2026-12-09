@@ -11,6 +11,8 @@ export class MetaBehavior {
         this.#meta = meta;
     }
 
+    get name() { return "meta"; }
+
     attach(region) {
         this.#off = region.afterNavigate(({info, reason}) => {
             if (reason === "meta" || reason === "detach") return;

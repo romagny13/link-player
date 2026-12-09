@@ -4,6 +4,8 @@ export class FormatBehavior {
     #off = null;
     #el = null;
 
+    get name() { return "format"; }
+
     attach(region) {
         this.#off = region.afterNavigate(({info, item}) => {
             const el = region.element;

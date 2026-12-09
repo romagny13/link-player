@@ -19,6 +19,8 @@ export class ActiveLinkBehavior {
         this.#whenPlaying = whenPlaying;
     }
 
+    get name() { return "activeLink"; }
+
     attach(region) {
         if (!this.#classes.length) return;
         this.#offs.push(

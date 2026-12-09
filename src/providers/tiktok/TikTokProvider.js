@@ -45,15 +45,14 @@ export class TikTokProvider extends MediaProvider {
         return this.#infoParser.parseDefinition(definition);
     }
 
-    createView({iframe = null, fullscreen = true, controls = true, related = true, autoAdvance = true} = {}) {
+    createView({iframe = null, fullscreen = true, controls = true, related = true} = {}) {
         return new TikTokView({
             builder: this.#embedSrcBuilder,
             createIframe: (src) => this.#iframes.create("tiktok", src, {fullscreen}),
             iframe,
             fullscreen,
             controls,
-            related,
-            autoAdvance
+            related
         });
     }
 }

@@ -2,11 +2,12 @@ import {NavigationJournal} from "./NavigationJournal.js";
 import {Emitter} from "../utils/Emitter.js";
 import {claim, release} from "../utils/ownership.js";
 import {itemCountOf, toIndex} from "../utils/items.js";
-import {FULLSCREEN_MODES, toFullscreenMode} from "../utils/fullscreen.js";
-import {toBoolean} from "../utils/helpers.js";
+import {toFullscreenMode} from "../utils/fullscreen.js";
+import {toBoolean, toEndBehavior, describe} from "../utils/helpers.js";
 
 /** Navigation params are a SNAPSHOT: later changes of the caller's object do not leak into the history. */
-const freezeParams = (params) => (params ? Object.freeze({...params}) : NO_PARAMS);
+const freezeParams = (params) =>
+    params ? Object.freeze({...params}) : NO_PARAMS;
 /** A navigation requested before the element exists keeps its autoplay only if the element comes soon. */
 const DEFERRED_AUTOPLAY_MS = 2000;
 const SILENT_REASONS = new Set(["meta", "immediate"]);
@@ -14,10 +15,6 @@ const SILENT_REASONS = new Set(["meta", "immediate"]);
 const NO_PARAMS = Object.freeze({});
 const NO_SOUND = Object.freeze({muted: null, volume: null});
 const NO_CLOCK = Object.freeze({time: null, duration: null});
-
-const END_BEHAVIORS = Object.freeze(["items", "infos", "off"]);
-const END_CHECK_MS = 600;
-
 
 /**
  * ROLE: a named place of the page that shows ONE info at a time (single active region).
@@ -47,23 +44,23 @@ export class Region {
     #journal = new NavigationJournal();
     #events = new Emitter();
     #hooks = new Set();
-    #behaviors = [];
+    #behaviors = new Map(); // name -> behavior
     #element = null;
     #view = null;
     #viewInfo = null;
     #unsubscribe = null;
-    #observed = 0;       // the item the view is on (requested or announced)
+    #observed = 0; // the item the view is on (requested or announced)
     #playerState = null;
-    #deferred = null;    // { at } : autoplay requested while there was no element
+    #deferred = null; // { at } : autoplay requested while there was no element
     #from = null;
     #sound = NO_SOUND;
     #fullscreen;
     #controls;
     #related;
     #panel;
-    #endBehavior;
-    #endTimer = null;
     #clock = NO_CLOCK;
+    #end;
+    #endVetoes = new Set();
 
     /**
      * @param {object} options
@@ -85,19 +82,24 @@ export class Region {
                     related = true,
                     panel = true
                 }) {
-        if (currentBehavior !== "toggle" && currentBehavior !== "skip" && currentBehavior !== "playPause")
-            throw new TypeError(`Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`);
+        if (
+            currentBehavior !== "toggle" &&
+            currentBehavior !== "skip" &&
+            currentBehavior !== "playPause"
+        )
+            throw new TypeError(
+                `Invalid currentBehavior '${currentBehavior}': expected "toggle" or "skip" or "playPause".`
+            );
         if (boundaryBehavior !== "stop" && boundaryBehavior !== "loop")
-            throw new TypeError(`Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`);
-        if (endBehavior !== "items" && endBehavior !== "infos" && endBehavior !== "off")
-            throw new TypeError(`Invalid endBehavior '${endBehavior}': expected "items", "infos" or "off".`);
-
+            throw new TypeError(
+                `Invalid boundaryBehavior '${boundaryBehavior}': expected "stop" or "loop".`
+            );
         this.#name = name;
         this.#adapter = adapter;
         this.#views = views;
         this.#currentBehavior = currentBehavior;
         this.#boundary = boundaryBehavior;
-        this.#endBehavior = endBehavior;
+        this.#end = toEndBehavior(endBehavior, "items");
         this.#fullscreen = toFullscreenMode(fullscreen, "native");
         this.#controls = controls !== false;
         this.#related = related !== false;
@@ -153,24 +155,46 @@ export class Region {
 
     get muted() {
         return this.#sound.muted;
-    }                       // null si inconnu
+    } // null si inconnu
     get volume() {
         return this.#sound.volume;
     }
 
-    /**
-     * "native" | "host" | "off" for the current view.
-     * - generated iframe: data-fullscreen of the region element, else the `fullscreen` option.
-     * - adopted iframe:   data-fullscreen of the region element, else "native" (the iframe is left untouched).
-     */
+    get endBehavior() {
+        try {
+            return toEndBehavior(this.#element?.dataset?.end, this.#end);
+        } catch {
+            return this.#end;
+        }
+    }
+
+    setEndBehavior(mode) {
+        this.#end = toEndBehavior(mode, this.#end);
+    }
+
+    vetoEnd(fn) {
+        this.#endVetoes.add(fn);
+        return () => this.#endVetoes.delete(fn);
+    }
+
+    /** "native" | "host" | "off": the data-fullscreen of the region element wins over the option. */
     get fullscreenMode() {
-        return this.#modeFor(this.#view ? !this.#view.owned : false);
+        try {
+            return toFullscreenMode(
+                this.#element?.dataset?.fullscreen,
+                this.#fullscreen
+            );
+        } catch {
+            return this.#fullscreen; // an invalid attribute is ignored
+        }
     }
 
     /** The data-controls of the region element wins over the option. */
     get controlsEnabled() {
         const v = this.#element?.dataset?.controls;
-        return v === undefined || v === "" ? this.#controls : toBoolean(v) || v === "";
+        return v === undefined || v === ""
+            ? this.#controls
+            : toBoolean(v) || v === "";
     }
 
     /** The data-related of the region element wins over the option. */
@@ -183,11 +207,6 @@ export class Region {
     get panelEnabled() {
         const v = this.#element?.dataset?.panel;
         return v === undefined ? this.#panel : toBoolean(v);
-    }
-
-    get endBehavior() {
-        const v = this.#element?.dataset?.endBehavior;
-        return END_BEHAVIORS.includes(v) ? v : this.#endBehavior;
     }
 
     get time() {
@@ -222,7 +241,10 @@ export class Region {
 
     get canGoNextItem() {
         const count = this.itemCount;
-        return this.current?.isPlaylist === true && (count === null || this.currentIndex < count - 1);
+        return (
+            this.current?.isPlaylist === true &&
+            (count === null || this.currentIndex < count - 1)
+        );
     }
 
     has(key) {
@@ -238,15 +260,35 @@ export class Region {
         return Boolean(info) && this.current === info;
     }
 
+    get behaviors() {
+        return Object.freeze([...this.#behaviors.values()]);
+    }
+
+    hasBehavior(name) {
+        return this.#behaviors.has(name);
+    }
+
+    getBehavior(name) {
+        return this.#behaviors.get(name) ?? null;
+    }
+
     /** The current state as a hook context, or null when nothing was navigated to yet. */
     context(reason = "immediate") {
         const entry = this.#journal.current;
         if (!entry) return null;
         const {info, params} = entry;
         const index = info.isPlaylist ? entry.index : 0;
-        const item = info.isPlaylist ? (info.videos[index] ?? null) : info;
+        const item = info.isPlaylist ? info.videos[index] ?? null : info;
         const view = this.#viewInfo === info ? this.#view : null;
-        return Object.freeze({region: this, info, index, item, params: params ?? NO_PARAMS, reason, view});
+        return Object.freeze({
+            region: this,
+            info,
+            index,
+            item,
+            params: params ?? NO_PARAMS,
+            reason,
+            view
+        });
     }
 
     // ───────── events, hooks, behaviors ─────────
@@ -273,20 +315,54 @@ export class Region {
         return () => this.#hooks.delete(hook);
     }
 
-    /** A behavior is `{ attach(region), dispose?(region) }`: it lives as long as the region and only uses the public API. */
     use(behavior) {
-        this.#behaviors.push(behavior);
-        behavior.attach(this);
+        const name = behavior?.name;
+        if (typeof name !== "string" || !name.trim())
+            throw new TypeError(`Region '${this.#name}': a behavior needs a non-empty string "name" (got ${describe(behavior)}).`);
+        if (typeof behavior.attach !== "function")
+            throw new TypeError(`Region '${this.#name}': behavior '${name}' must implement attach(region).`);
+
+        const previous = this.#behaviors.get(name);
+        if (previous === behavior) return this;
+        if (previous) this.#disposeBehavior(previous);
+
+        this.#behaviors.set(name, behavior);
+        try {
+            behavior.attach(this);
+        } catch (error) {
+            this.#behaviors.delete(name);
+            this.#disposeBehavior(behavior);
+            throw error;
+        }
         return this;
     }
 
-    /** Something outside changed what the hooks show (metadata arrived, a trigger was added...). */
+    removeBehavior(name) {
+        const behavior = this.#behaviors.get(name);
+        if (!behavior) return false;
+        this.#behaviors.delete(name);
+        this.#disposeBehavior(behavior);
+        return true;
+    }
+
+    #disposeBehavior(behavior) {
+        try {
+            behavior.dispose?.(this);
+        } catch (error) {
+            console.warn(`[Region ${this.#name}] behavior '${behavior.name}' failed to dispose`, error);
+        }
+    }
+
     notify(reason = "immediate") {
         this.#changed(reason);
     }
 
     report(error, context = {}) {
-        const handled = this.#events.emit("error", {region: this, error, ...context});
+        const handled = this.#events.emit("error", {
+            region: this,
+            error,
+            ...context
+        });
         if (!handled) console.warn(`[Region ${this.#name}]`, error);
     }
 
@@ -309,7 +385,8 @@ export class Region {
         if (!this.#journal.current) return;
         const deferred = this.#deferred;
         this.#deferred = null;
-        const autoplay = deferred !== null && Date.now() - deferred.at <= DEFERRED_AUTOPLAY_MS;
+        const autoplay =
+            deferred !== null && Date.now() - deferred.at <= DEFERRED_AUTOPLAY_MS;
         this.#reconcile(autoplay);
         this.#changed("attach");
     }
@@ -326,19 +403,27 @@ export class Region {
     /** Takes over an iframe already in the element (its parent): the region shows it as the current info. */
     adopt(iframe, info, {index = 0, params} = {}) {
         if (!this.#element || iframe.parentElement !== this.#element)
-            throw new Error(`Region '${this.#name}': an adopted iframe must be a child of the region element`);
+            throw new Error(
+                `Region '${
+                    this.#name
+                }': an adopted iframe must be a child of the region element`
+            );
         const held = this.add(info);
-        const view = this.#views.adopt(iframe, held, this.#viewOptions(true));
-        view.attachInfo(held);
+        const view = this.#views.adopt(iframe, held, this.#viewOptions());
         this.#dropView();
-        this.#journal.push({info: held, index: toIndex(index), params: freezeParams(params)});
+        this.#journal.push({
+            info: held,
+            index: toIndex(index),
+            params: freezeParams(params)
+        });
         this.#view = view;
         this.#viewInfo = held;
         this.#observed = toIndex(index);
-        this.#unsubscribe = view.subscribe((event) => this.#onViewEvent(view, event));
+        this.#unsubscribe = view.subscribe((event) =>
+            this.#onViewEvent(view, event)
+        );
         this.#adapter.adopt(view);
         claim(iframe, this);
-        iframe.setAttribute("data-lp-adopted", "");
         this.#changed("adopt");
     }
 
@@ -347,14 +432,22 @@ export class Region {
     /** Always moves the state, even toward the current info (what a click on the current one does is activate()). */
     navigate(key, {index, params, autoplay = false} = {}, reason = "navigate") {
         const info = this.#need(key);
-        this.#journal.push({info, index: toIndex(index), params: freezeParams(params)});
+        this.#journal.push({
+            info,
+            index: toIndex(index),
+            params: freezeParams(params)
+        });
         this.#commit(reason, autoplay);
     }
 
     /** Like navigate(), the current entry is replaced (nothing is added to the history). */
     replace(key, {index, params, autoplay = false} = {}) {
         const info = this.#need(key);
-        this.#journal.replace({info, index: toIndex(index), params: freezeParams(params)});
+        this.#journal.replace({
+            info,
+            index: toIndex(index),
+            params: freezeParams(params)
+        });
         this.#commit("replace", autoplay);
     }
 
@@ -401,7 +494,9 @@ export class Region {
     }
 
     forward() {
-        return this.#journal.forward() ? (this.#commit("forward", false), true) : false;
+        return this.#journal.forward()
+            ? (this.#commit("forward", false), true)
+            : false;
     }
 
     nextInfo(options) {
@@ -494,37 +589,30 @@ export class Region {
     }
 
     dispose() {
-        clearTimeout(this.#endTimer);
         this.detach();
-        for (const behavior of this.#behaviors) behavior.dispose?.(this);
-        this.#behaviors.length = 0;
+        for (const behavior of [...this.#behaviors.values()]) this.#disposeBehavior(behavior);
+        this.#behaviors.clear();
         this.#hooks.clear();
         this.#events.clear();
     }
 
     // ───────── internals ─────────
 
-    #viewOptions(adopted = false) {
+    #viewOptions() {
         return {
-            fullscreen: this.#modeFor(adopted) === FULLSCREEN_MODES.NATIVE,
+            fullscreen: this.fullscreenMode === "native",
             controls: this.controlsEnabled,
             related: this.relatedEnabled,
-            autoAdvance: this.endBehavior !== "off"
+            advance: () => this.endBehavior !== "stop"
         };
-    }
-
-    #modeFor(adopted) {
-        try {
-            const explicit = toFullscreenMode(this.#element?.dataset?.fullscreen, undefined);
-            if (explicit) return explicit;
-        } catch {
-        }
-        return adopted ? FULLSCREEN_MODES.NATIVE : this.#fullscreen;
     }
 
     #need(key) {
         const info = this.#infos.get(key);
-        if (!info) throw new Error(`No info found for key '${key}' in region '${this.#name}'`);
+        if (!info)
+            throw new Error(
+                `No info found for key '${key}' in region '${this.#name}'`
+            );
         return info;
     }
 
@@ -558,7 +646,8 @@ export class Region {
         const {info} = entry;
         const index = info.isPlaylist ? entry.index : 0;
         try {
-            if (this.#view && this.#viewInfo === info) this.#select(info, index, autoplay);
+            if (this.#view && this.#viewInfo === info)
+                this.#select(info, index, autoplay);
             else this.#render(info, index, autoplay);
             this.#adapter.setVisible(true);
         } catch (error) {
@@ -577,7 +666,11 @@ export class Region {
 
     #render(info, index, autoplay) {
         const view = this.#views.create(info, this.#viewOptions());
-        const previous = {view: this.#view, info: this.#viewInfo, off: this.#unsubscribe};
+        const previous = {
+            view: this.#view,
+            info: this.#viewInfo,
+            off: this.#unsubscribe
+        };
 
         // the new view is current BEFORE load(): a view that announces its item at once is then handled as expected
         this.#view = view;
@@ -586,12 +679,14 @@ export class Region {
         this.#playerState = null;
         this.#sound = NO_SOUND;
         this.#clock = NO_CLOCK;
-        this.#unsubscribe = view.subscribe((event) => this.#onViewEvent(view, event));
+        this.#unsubscribe = view.subscribe((event) =>
+            this.#onViewEvent(view, event)
+        );
         try {
-            view.load(info, { autoplay, index });
-            if (!view.root) throw new RangeError(`Nothing to show at index ${index} for '${info.key}'`);
+            view.load(info, {autoplay, index});
             this.#adapter.place(view);
-        } catch (error) { // the previous view stays as it was
+        } catch (error) {
+            // the previous view stays as it was
             this.#unsubscribe();
             view.dispose();
             this.#view = previous.view;
@@ -609,7 +704,6 @@ export class Region {
         try {
             off?.();
             if (view.root) release(view.root, this);
-            if (view.root && !view.owned) view.root.removeAttribute("data-lp-adopted");
             view.dispose();
         } catch (error) {
             console.warn(`[Region ${this.#name}] a view failed to dispose`, error);
@@ -618,7 +712,6 @@ export class Region {
 
     /** No view anymore: its root is removed (when we created it). The fields are cleared FIRST. */
     #dropView() {
-        clearTimeout(this.#endTimer);
         const view = this.#view;
         const unsubscribe = this.#unsubscribe;
         this.#view = null;
@@ -638,15 +731,20 @@ export class Region {
             const count = itemCountOf(this.#viewInfo);
             const i = event.index;
             // not a position of THIS list (-1, or beyond it): the view does not know its list yet, believe nothing
-            if (!Number.isInteger(i) || i < 0 || (count !== null && i >= count)) return;
+            if (!Number.isInteger(i) || i < 0 || (count !== null && i >= count))
+                return;
             if (i === this.#observed) return; // already known (requested, or first notification after a load)
             this.#observed = i;
             this.#journal.updateCurrent({index: i});
             this.#changed("item");
         } else if (event.type === "state") {
             this.#playerState = event.state;
-            this.#events.emit("state", {region: this, state: event.state, index: event.index ?? this.currentIndex});
-            if (event.state === "ended") this.#onEnded(event.index ?? this.#observed);
+            this.#events.emit("state", {
+                region: this,
+                state: event.state,
+                index: event.index ?? this.currentIndex
+            });
+            if (event.state === "ended") this.#afterEnded(view);
         } else if (event.type === "sound") {
             this.#sound = {
                 muted: event.muted ?? this.#sound.muted,
@@ -654,38 +752,33 @@ export class Region {
             };
             this.#events.emit("sound", {region: this, ...this.#sound});
         } else if (event.type === "time") {
-            this.#clock = {time: event.time, duration: event.duration ?? this.#clock.duration};
+            this.#clock = {
+                time: event.time,
+                duration: event.duration ?? this.#clock.duration
+            };
             this.#events.emit("time", {region: this, ...this.#clock});
         } else if (event.type === "error") {
             this.report(event.error);
         }
     }
 
-    #onEnded(at) {
+    #afterEnded(view) {
         if (this.endBehavior !== "infos") return;
-
-        clearTimeout(this.#endTimer);
-
-        const info = this.current;
-        if (!info) return;
-
-        if (!info.isPlaylist) return void this.nextInfo();
-
-        const count = this.itemCount;
-        if (count !== null) {
-            if (at >= count - 1) this.nextInfo();
-            return;
-        }
-
-        this.#endTimer = setTimeout(() => {
-            if (this.current === info && this.#observed === at) this.nextInfo();
-        }, END_CHECK_MS);
+        if ([...this.#endVetoes].some((veto) => veto(this))) return;
+        if (this.current?.isPlaylist && this.canGoNextItem) return; // la liste continue seule
+        queueMicrotask(() => {
+            if (view === this.#view && this.#playerState === "ended") this.nextInfo();
+        });
     }
 
     #assumeState(state) {
         if (this.#playerState === state) return;
         this.#playerState = state;
-        this.#events.emit("state", {region: this, state, index: this.currentIndex});
+        this.#events.emit("state", {
+            region: this,
+            state,
+            index: this.currentIndex
+        });
     }
 
     #changed(reason) {

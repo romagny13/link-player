@@ -16,6 +16,8 @@ export class PanelBehavior {
         this.#store = store;
     }
 
+    get name() { return "panel"; }
+
     attach(region) {
         if (this.#store) {
             const key = `panel:${region.name}`;

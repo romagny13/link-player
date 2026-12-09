@@ -28,6 +28,8 @@ export class PlayButtonBehavior {
         this.#playingClass = playingClass;
     }
 
+    get name() { return "playButton"; }
+
     attach(region) {
         this.#region = region;
         const onClick = () => region.togglePlay();
